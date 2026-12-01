@@ -567,7 +567,8 @@ function libraryView() {
   const devs = devOrder();
   const all = library(), q = S.query.trim().toLowerCase(), list = q ? all.filter(b => (b.title + " " + b.author).toLowerCase().includes(q)) : all;
   const per = {}; for (const x of N.items ? allNotes() : []) per[x.book] = (per[x.book] || 0) + 1;
-  const hero = all.filter(b => b.pct > 0 && b.pct < 100 && !b.going).sort((a, b) => b.pct - a.pct)[0]; if (hero) loadHero(hero);
+  const readAt = b => C.on && C.pos[b.file] ? C.pos[b.file].t || 0 : 0;   // the lead book is the one read last; a Perch's own portal knows no times, so there it is the one furthest in
+  const hero = all.filter(b => b.pct > 0 && b.pct < 100 && !b.going).sort((a, b) => readAt(b) - readAt(a) || b.pct - a.pct)[0]; if (hero) loadHero(hero);
   const quote = hero && N.items ? notesFor(hero.file).find(x => x.k === "h" && x.q) : null;   // the newest highlight in the lead book
   const margin = hero && N.items ? notesFor(hero.file).filter(x => (!quote || x.id !== quote.id) && x.q).slice(0, 2) : [];
   const where = b => devs.map(d => !b.on.some(o => o.d === d) ? "<span></span>" : up(d) ? `<span>${esc(short(d))}</span>` : `<span class="off" title="${esc(d.name)} is ${d.report ? "asleep or off" : "offline"}">${esc(short(d))}</span>`).join(""), grid = "";
@@ -575,11 +576,11 @@ function libraryView() {
       <div class="mid"><div class="ti ell">${hero && b.file === hero.file ? `<i class="nowdot" title="Reading now"></i>` : ""}${esc(b.title)}</div><div class="au ell">${b.going ? "Removed. Leaves " + esc(b.on.map(o => o.d.name).join(", ")) + " at its next sync" : esc(b.author || "")}</div>
         <div class="under"><span class="chips">${b.on.slice(0, 2).map(chip).join("")}${b.on.length > 2 ? `<span class="chip">+${b.on.length - 2}</span>` : ""}</span>${progress(b.pct)}</div></div>
       <span class="dvs" style="grid-template-columns:repeat(${devs.length},64px)">${where(b)}</span><span class="nc">${per[b.file] || ""}</span><div class="pr">${progress(b.pct)}</div></a>`).join("");
-  const ago = N.at ? Math.round((Date.now() - N.at) / 60000) : -1, hd = heroDev(hero || {on: []});
+  const ago = N.at ? Math.round((Date.now() - N.at) / 60000) : -1, hd = heroDev(hero || {on: []}), hon = !hero ? "" : C.on ? (C.pos[hero.file] || {}).dev || "" : hd ? hd.name : "";
   const sec = (label, meta, right = "") => `<div class="sh"><h2 class="st">${label}</h2>${meta ? `<span class="cnum2">${meta}</span>` : ""}<span class="grow"></span>${right}</div>`;
   return header("lib") + `<main>
     ${hero && !q ? `<section class="lead"><div class="hero">${coverTile(hero, "md")}<div class="htx">
-        <div><div class="hk">${hd ? "Reading on " + esc(hd.name) : "Reading"}</div><h2>${esc(hero.title)}</h2><div class="hau">${esc(hero.author || "")}</div></div>
+        <div><div class="hk">${hon ? "Reading on " + esc(hon) : "Reading"}</div><h2>${esc(hero.title)}</h2><div class="hau">${esc(hero.author || "")}</div></div>
         ${quote ? `<blockquote class="hq"><span class="qm">“</span>${esc(quote.q.length > 220 ? quote.q.slice(0, 219) + "…" : quote.q)}”<cite>Highlighted ${esc(day(quote.t))}${chLabel(hero.file, quote.ch) ? " · " + esc(chLabel(hero.file, quote.ch)) : ""}</cite></blockquote>` : ""}
         <div class="hfoot">${ruler(hero)}
           <div class="row" style="gap:24px"><a class="btn pri" href="#/book/${encodeURIComponent(hero.file)}">Open book</a>${per[hero.file] ? `<a class="ulink" href="#/notes/${encodeURIComponent(hero.file)}">All ${per[hero.file]} highlights and notes</a>` : ""}</div></div></div>
