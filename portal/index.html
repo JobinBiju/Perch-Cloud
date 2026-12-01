@@ -258,7 +258,7 @@
   .cover.md { justify-content: flex-start; padding-top: 72px; } .cover.md .orn { position: absolute; bottom: 30px; left: 50%; transform: translateX(-30%); font-family: var(--serif); font-size: 20px; color: #d9c08a; opacity: .8; } .cover .orn { display: none; } .cover.md .orn { display: block; }
   .book, .cols { grid-template-columns: 28px minmax(0, 1fr) 176px 56px 200px !important; } .book { height: 76px; }
   .dvs { display: flex; gap: 12px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text); } .dvs .off { color: #8a857c; display: inline-flex; align-items: center; gap: 5px; } .dvs .off::before { content: ""; width: 6px; height: 6px; border-radius: 50%; box-shadow: inset 0 0 0 1.25px currentColor; }
-  .nowdot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #b8901c; margin: 0 8px 3px 0; vertical-align: middle; }
+  .book.going { opacity: .5; } .nowdot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #b8901c; margin: 0 8px 3px 0; vertical-align: middle; }
   .nc .none { color: #c9c5bb; } .hl i::after { display: none; } .prog b { font-family: "Plus Jakarta Sans", sans-serif; font-style: normal; font-size: 14px; font-weight: 500; color: var(--text); }
   .cover.mini.v1 { background-image: linear-gradient(transparent 62%, rgba(0,0,0,.25) 62%, rgba(0,0,0,.25) 74%, transparent 74%); } .cover.mini.v1::after { inset: auto; border: 0; }
   .cover.mini.v2::after { inset: 0 auto 0 6px; width: 3px; border: 0; background: rgba(217,192,138,.5); }
@@ -393,7 +393,7 @@ async function get(url, ms = 4000) {
 }
 // ---- served from the sync Worker instead of a device: the home key signs in, the Worker's shelf stands in for "this
 // device", and the other devices are known only by the reports they leave there.
-const C = {on: false, key: store.key || "", pos: {}, shelf: {}, owner: null, at: 0, recent: {}};   // recent: what this page just stored or removed, since the service's list can lag a minute behind
+const C = {on: false, key: store.key || "", pos: {}, shelf: {}, owner: null, at: 0, recent: {}, gone: {}};   // recent: what this page just stored or removed, since the service's list can lag a minute behind
 async function cw(path, opt = {}) {
   const r = await fetch(path, {...opt, headers: {authorization: "Bearer " + C.key, ...(opt.headers || {})}});
   if (!r.ok) { let m = ""; try { m = (await r.json()).error; } catch (e) {} const e = new Error(m || "sync service: " + r.status); e.status = r.status; throw e; } return r;
@@ -423,13 +423,13 @@ async function refreshCloud() {
     const cur = byF[f], caught = r.it.del ? !cur || cur.del || cur.t > r.base : cur && !cur.del && cur.t >= r.it.t;
     if (caught || Date.now() - r.at > 90000) delete C.recent[f]; else byF[f] = r.it;
   }
-  for (const it of Object.values(byF)) if (!it.del) { C.shelf[it.f] = it; used += it.size; }
+  C.gone = {}; for (const it of Object.values(byF)) if (!it.del) { C.shelf[it.f] = it; used += it.size; } else C.gone[it.f] = it.t;   // gone: removed here, and a device that has not synced since still lists it
   const book = (f, pct) => { const m = C.shelf[f] || {}; return {file: f, title: m.title || nice(f), author: m.author || "", size: m.size || 0, pct, cover: !!C.shelf[f.replace(/\.txt$/, ".cov")]}; };
   const mine = Object.keys(C.shelf).filter(f => f.endsWith(".txt"));
   Object.assign(S.self, {online: true, paired: true, seen: Date.now(), books: mine.map(f => book(f, pos[f] ? pos[f].pct : -1)), info: {sync: true, books: mine.length, battery: {present: false}, storage: {used}}});
   const devs = {[S.self.id]: S.self};
   for (const r of dv.items) devs[r.id] = {id: r.id, name: r.name, kind: r.kind, type: r.type, report: true, online: false, paired: true, self: false, seen: r.t * 1000, host: "",
-    info: {books: r.books.length, battery: r.bat == null ? {present: false} : {present: true, pct: r.bat, charging: !!r.charging}, storage: {free: r.free}}, books: r.books.map(b => ({...book(b.f, b.pct), cover: false}))};
+    info: {books: r.books.length, battery: r.bat == null ? {present: false} : {present: true, pct: r.bat, charging: !!r.charging}, storage: {free: r.free}}, books: r.books.map(b => ({...book(b.f, b.pct), cover: false, going: C.gone[b.f] > r.t - 86400}))};
   S.devs = devs; S.pairFor = null; render();
 }
 const post = (d, path) => d.cloud ? cloudApi(path, "POST") : fetch(withT(d, path), {method: "POST"}).then(async r => { if (!r.ok) { const e = new Error(await r.text() || r.status); e.status = r.status; throw e; } return r; });
@@ -520,9 +520,9 @@ function library() {
   const m = {};
   for (const d of Object.values(S.devs)) for (const b of d.books || []) {
     const e = m[b.file] = m[b.file] || {file: b.file, title: b.title, author: b.author, size: b.size, on: []};
-    e.on.push({d, pct: b.pct, cover: b.cover});
+    e.on.push({d, pct: b.pct, cover: b.cover, going: !!b.going});
   }
-  const list = Object.values(m); for (const e of list) e.pct = Math.max(...e.on.map(o => o.pct));
+  const list = Object.values(m); for (const e of list) { e.pct = Math.max(...e.on.map(o => o.pct)); e.going = e.on.every(o => o.going); }
   list.sort((a, b) => a.title.localeCompare(b.title)); list.forEach((e, i) => e.tint = TINTS[i % TINTS.length]);   // neighbours never share a cloth
   return list;
 }
@@ -564,12 +564,12 @@ function libraryView() {
   const devs = devOrder();
   const all = library(), q = S.query.trim().toLowerCase(), list = q ? all.filter(b => (b.title + " " + b.author).toLowerCase().includes(q)) : all;
   const per = {}; for (const x of N.items ? allNotes() : []) per[x.book] = (per[x.book] || 0) + 1;
-  const hero = all.filter(b => b.pct > 0 && b.pct < 100).sort((a, b) => b.pct - a.pct)[0]; if (hero) loadHero(hero);
+  const hero = all.filter(b => b.pct > 0 && b.pct < 100 && !b.going).sort((a, b) => b.pct - a.pct)[0]; if (hero) loadHero(hero);
   const quote = hero && N.items ? notesFor(hero.file).find(x => x.k === "h" && x.q) : null;   // the newest highlight in the lead book
   const margin = hero && N.items ? notesFor(hero.file).filter(x => (!quote || x.id !== quote.id) && x.q).slice(0, 2) : [];
   const where = b => devs.map(d => !b.on.some(o => o.d === d) ? "<span></span>" : d.online ? `<span>${esc(short(d))}</span>` : `<span class="off" title="${esc(d.name)} is offline">${esc(short(d))}</span>`).join(""), grid = "";
-  const rows = list.map(b => `<a class="book" href="#/book/${encodeURIComponent(b.file)}">${coverTile(b, "mini")}
-      <div class="mid"><div class="ti ell">${hero && b.file === hero.file ? `<i class="nowdot" title="Reading now"></i>` : ""}${esc(b.title)}</div><div class="au ell">${esc(b.author || "")}</div>
+  const rows = list.map(b => `<a class="book${b.going ? " going" : ""}" href="#/book/${encodeURIComponent(b.file)}">${coverTile(b, "mini")}
+      <div class="mid"><div class="ti ell">${hero && b.file === hero.file ? `<i class="nowdot" title="Reading now"></i>` : ""}${esc(b.title)}</div><div class="au ell">${b.going ? "Removed. Leaves " + esc(b.on.map(o => o.d.name).join(", ")) + " at its next sync" : esc(b.author || "")}</div>
         <div class="under"><span class="chips">${b.on.slice(0, 2).map(chip).join("")}${b.on.length > 2 ? `<span class="chip">+${b.on.length - 2}</span>` : ""}</span>${progress(b.pct)}</div></div>
       <span class="dvs" style="grid-template-columns:repeat(${devs.length},64px)">${where(b)}</span><span class="nc">${per[b.file] || ""}</span><div class="pr">${progress(b.pct)}</div></a>`).join("");
   const ago = N.at ? Math.round((Date.now() - N.at) / 60000) : -1, hd = heroDev(hero || {on: []});
@@ -970,7 +970,7 @@ document.addEventListener("click", async e => {
     const f = t.dataset.file, b = library().find(x => x.file === f); if (!b || !confirm("Delete \"" + b.title + "\" from all your devices?")) return;
     if (C.on && !b.on.some(o => o.d.cloud)) { try { await cloudApi("/api/delete?file=" + encodeURIComponent(f)); } catch (err) { toast("Could not delete it: " + err.message); return; } }   // only on devices: the shelf still carries the removal to them
     for (const o of b.on) { if (o.d.online && o.d.paired) { try { await post(o.d, "/api/delete?file=" + encodeURIComponent(f)); } catch (err) {} } else if (!o.d.report) { store.pending.push({id: o.d.id, file: f}); o.d.books = (o.d.books || []).filter(x => x.file !== f); remember(o.d); } }
-    save(); toast("Deleted"); location.hash = "#/"; refresh(false);
+    save(); toast(C.on && b.on.some(o => o.d.report) ? "Deleted. Each Perch drops its copy the next time it syncs" : "Deleted"); location.hash = "#/"; refresh(false);
   }
 });
 document.addEventListener("change", e => {
