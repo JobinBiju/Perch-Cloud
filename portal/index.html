@@ -393,7 +393,7 @@ async function get(url, ms = 4000) {
 }
 // ---- served from the sync Worker instead of a device: the home key signs in, the Worker's shelf stands in for "this
 // device", and the other devices are known only by the reports they leave there.
-const C = {on: false, key: store.key || "", pos: {}, shelf: {}, owner: null, at: 0};
+const C = {on: false, key: store.key || "", pos: {}, shelf: {}, owner: null, at: 0, recent: {}};   // recent: what this page just stored or removed, since the service's list can lag a minute behind
 async function cw(path, opt = {}) {
   const r = await fetch(path, {...opt, headers: {authorization: "Bearer " + C.key, ...(opt.headers || {})}});
   if (!r.ok) { let m = ""; try { m = (await r.json()).error; } catch (e) {} const e = new Error(m || "sync service: " + r.status); e.status = r.status; throw e; } return r;
@@ -403,7 +403,7 @@ const texts = {};   // a shelf book's chapter titles, read off its text once per
 async function cloudApi(path, method) {   // the device API, answered from the Worker
   const u = new URL(path, location.origin), f = u.searchParams.get("file"), as = v => ({json: async () => v});
   if (u.pathname === "/api/cover") return cw("/v1/shelf/" + f.replace(/\.txt$/, ".cov"));
-  if (u.pathname === "/api/delete") return cw("/v1/shelf/" + f, {method: "DELETE"});
+  if (u.pathname === "/api/delete") { const r = await cw("/v1/shelf/" + f, {method: "DELETE"}), now = Math.floor(Date.now() / 1000); for (const e of ["txt", "cov", "cvl", "img"]) { const n = f.replace(/\.txt$/, "." + e); if (C.shelf[n]) C.recent[n] = {at: Date.now(), base: C.shelf[n].t, it: {f: n, del: 1, t: Math.max(now, C.shelf[n].t + 1)}}; else delete C.recent[n]; } return r; }
   if (u.pathname === "/api/sync") return as({url: location.origin, key: C.key, on: true, err: ""});
   if (u.pathname === "/api/book") {
     const m = C.shelf[f] || {}, k = f + "@" + m.t, pos = C.pos[f];
@@ -418,7 +418,12 @@ async function refreshCloud() {
   try { [sh, pos, dv] = await Promise.all(["/v1/shelf", "/v1/pos", "/v1/dev"].map(async p => (await cw(p)).json())); }
   catch (e) { if (e.status === 401) { S.self.paired = false; S.pairFor = S.self; } else toast("Could not reach the sync service"); return render(); }
   C.pos = pos; C.shelf = {}; C.owner = sh.owner; C.at = Date.now(); let used = 0;
-  for (const it of sh.items) if (!it.del) { C.shelf[it.f] = it; used += it.size; }
+  const byF = {}; for (const it of sh.items) byF[it.f] = it;
+  for (const [f, r] of Object.entries(C.recent)) {   // until the list has caught up with this page's own change, the change stands
+    const cur = byF[f], caught = r.it.del ? !cur || cur.del || cur.t > r.base : cur && !cur.del && cur.t >= r.it.t;
+    if (caught || Date.now() - r.at > 90000) delete C.recent[f]; else byF[f] = r.it;
+  }
+  for (const it of Object.values(byF)) if (!it.del) { C.shelf[it.f] = it; used += it.size; }
   const book = (f, pct) => { const m = C.shelf[f] || {}; return {file: f, title: m.title || nice(f), author: m.author || "", size: m.size || 0, pct, cover: !!C.shelf[f.replace(/\.txt$/, ".cov")]}; };
   const mine = Object.keys(C.shelf).filter(f => f.endsWith(".txt"));
   Object.assign(S.self, {online: true, paired: true, seen: Date.now(), books: mine.map(f => book(f, pos[f] ? pos[f].pct : -1)), info: {sync: true, books: mine.length, battery: {present: false}, storage: {used}}});
@@ -891,7 +896,7 @@ function upload(d, name, blob, onp) {
     if (d.cloud) {   // the shelf takes the bytes as they are
       x.open("PUT", "/v1/shelf/" + encodeURIComponent(name)); x.setRequestHeader("authorization", "Bearer " + C.key);
       x.upload.onprogress = e => { if (e.lengthComputable && onp) onp(e.loaded / e.total); };
-      x.onload = () => { let m = ""; try { m = JSON.parse(x.responseText).error; } catch (e) {} x.status === 200 ? res() : rej(new Error(m || "upload failed (" + x.status + ")")); }; x.onerror = () => rej(new Error("upload failed"));
+      x.onload = () => { let j = {}; try { j = JSON.parse(x.responseText); } catch (e) {} if (x.status !== 200) return rej(new Error(j.error || "upload failed (" + x.status + ")")); if (j.f) { delete j.stored; C.recent[j.f] = {at: Date.now(), it: j}; } res(); }; x.onerror = () => rej(new Error("upload failed"));
       return x.send(blob);
     }
     x.open("POST", withT(d, "/api/upload"));
