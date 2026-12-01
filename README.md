@@ -140,7 +140,7 @@ Only one home may write to the shelf: the first to upload a file. Another home's
 {"name": "Perch Sticky", "kind": "3.97\u2033 E-paper", "type": "epaper", "bat": 58, "charging": 0, "free": 15100000000, "books": [{"f": "walden.txt", "pct": 33}]}
 ```
 
-`<id>` is the device's own stable id (`[A-Za-z0-9_-]`, up to 32 characters). `type` is `"lcd"` or `"epaper"`, `bat` a percentage (left out on mains), `free` bytes of book storage, `pct` is -1 for a book never opened. A device sends a report after a shelf check that changed its books, and otherwise at most every six hours; the portal uses them to show devices it cannot reach. Up to 16 devices and 400 books each.
+`<id>` is the device's own stable id (`[A-Za-z0-9_-]`, up to 32 characters). `type` is `"lcd"` or `"epaper"`, `bat` a percentage (left out on mains), `free` bytes of book storage, `pct` is -1 for a book never opened. A device sends a report with each shelf check: when it wakes or joins the network, when its library is opened, and about every 15 minutes while it stays awake. The portal uses them to show devices it cannot reach, and shows one as online while its newest report is under 20 minutes old. Each report is one KV write, so a device that never sleeps makes about 96 a day, against the free plan's 1,000 writes a day for the whole service. Up to 16 devices and 400 books each.
 
 ### The portal page
 

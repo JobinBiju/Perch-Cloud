@@ -429,7 +429,7 @@ async function refreshCloud() {
   const mine = Object.keys(C.shelf).filter(f => f.endsWith(".txt"));
   Object.assign(S.self, {online: true, paired: true, seen: Date.now(), books: mine.map(f => book(f, pos[f] ? pos[f].pct : -1)), info: {sync: true, books: mine.length, battery: {present: false}, storage: {used}}});
   const devs = {[S.self.id]: S.self};
-  for (const r of dv.items) devs[r.id] = {id: r.id, name: r.name, kind: r.kind, type: r.type, report: true, online: false, paired: true, self: false, seen: r.t * 1000, host: "",
+  for (const r of dv.items) devs[r.id] = {id: r.id, name: r.name, kind: r.kind, type: r.type, report: true, online: false, live: Date.now() - r.t * 1000 < 20 * 60000, paired: true, self: false, seen: r.t * 1000, host: "",
     info: {books: r.books.length, battery: r.bat == null ? {present: false} : {present: true, pct: r.bat, charging: !!r.charging}, storage: {free: r.free}}, books: r.books.map(b => ({...book(b.f, b.pct), cover: false, going: C.gone[b.f] > r.t - 86400}))};
   S.devs = devs; S.pairFor = null; render();
 }
@@ -437,6 +437,7 @@ const post = (d, path) => d.cloud ? cloudApi(path, "POST") : fetch(withT(d, path
 function remember(d) { store.devs[d.id] = {id: d.id, name: d.name, kind: d.kind, type: d.type, host: d.host, ip: d.ip, token: d.token, info: d.info, books: d.books, seen: d.seen}; save(); }
 const short = d => d.cloud ? "Shelf" : d.name.replace(/^perch\s+/i, "") || d.name;   // "Perch Sticky" is "Sticky" where every name starts the same
 const online = () => Object.values(S.devs).filter(d => d.online);
+const up = d => d.online || d.live;   // how a device looks. live: it reported within its 15-minute round, so it is awake; what the page can do with it still goes by online
 const usable = () => online().filter(d => d.paired);
 
 // ---- loading
@@ -531,8 +532,8 @@ const progress = pct => pct < 0 ? `<span class="prog"><span class="new">New</spa
   : `<span class="prog"><span class="hl"><i style="width:${pct}%"></i></span><b>${pct ? pct + "%" : "–"}</b></span>`;
 const ahead = b => { const o = b.on.filter(x => x.pct >= 0).sort((x, y) => y.pct - x.pct)[0]; return o ? "on " + short(o.d) : ""; };
 const devIc = d => d.type === "epaper" ? "epaper" : d.type === "cloud" ? "cloud" : "lcd";
-const chip = o => `<span class="chip${o.d.online ? "" : " off"}" title="${esc(o.d.name)}${o.d.online ? "" : o.d.report ? " (when it last synced)" : " (offline)"}">${ic(devIc(o.d), 12, o.d.online ? "#1d1b18" : "#6b665e")}${esc(short(o.d))}</span>`;
-const devOrder = () => Object.values(S.devs).sort((a, b) => (b.self - a.self) || (b.online - a.online) || a.name.localeCompare(b.name));
+const chip = o => `<span class="chip${up(o.d) ? "" : " off"}" title="${esc(o.d.name)}${up(o.d) ? "" : o.d.report ? " (when it last synced)" : " (offline)"}">${ic(devIc(o.d), 12, up(o.d) ? "#1d1b18" : "#6b665e")}${esc(short(o.d))}</span>`;
+const devOrder = () => Object.values(S.devs).sort((a, b) => (b.self - a.self) || (up(b) - up(a)) || a.name.localeCompare(b.name));
 
 // ---- views
 function header(tab) {
@@ -550,15 +551,16 @@ function header(tab) {
 const batGlyph = b => { const p = Math.max(0, Math.min(100, b.pct || 0)), low = p < 25 && !b.charging;   // a battery drawn at its level
   return `<svg aria-hidden="true" width="22" height="12" viewBox="0 0 22 12"><rect x=".75" y=".75" width="18" height="10.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="20" y="4" width="1.5" height="4" rx=".75" fill="currentColor"/><rect x="2.75" y="2.75" width="${(14 * p / 100).toFixed(1)}" height="6.5" rx="1" fill="${low ? "#b7791f" : "currentColor"}"/></svg>`; };
 function devCard(d) {
-  const i = d.info || {}, bat = i.battery || {}, st = i.storage || {}, on = d.online;
+  const i = d.info || {}, bat = i.battery || {}, st = i.storage || {}, on = up(d);
   const batTxt = bat.present === false ? "Mains" : (bat.pct != null ? bat.pct + "%" : "–");
   const nb = d.paired && d.online && d.books ? d.books.length : i.books != null ? i.books : (d.books || []).length;
   const seen = d.seen ? new Date(d.seen).toLocaleString([], {weekday: "short", hour: "numeric", minute: "2-digit"}) : "";
+  const mins = Math.max(0, Math.round((Date.now() - d.seen) / 60000)), told = d.live ? "online · reported " + (mins < 1 ? "just now" : mins + " min ago") : "last seen " + seen;
   const act = d.cloud ? "" : d.self ? `<span class="tag">Serving this page</span>` : d.report ? `<span class="tag">Via the shelf</span>` : !on ? `<span class="tag">Offline</span>` : d.paired ? `<a class="tag go" href="http://${esc(d.ip)}/" target="_blank" rel="noopener">Open ↗</a>` : `<a class="tag go" href="#" data-act="pair" data-id="${esc(d.id)}">Pair</a>`;
-  const line = `${d.cloud ? "" : `<span>${batGlyph(bat)}<b>${esc(batTxt)}</b></span>`}<span class="wr">${(d.cloud ? [fmt(st.used || 0) + " used", nb + (nb === 1 ? " book" : " books")] : d.report ? [st.free != null ? fmt(st.free) + " free" : "", nb + (nb === 1 ? " book" : " books"), "synced " + seen] : on ? [bat.charging ? "charging" : "", st.free != null ? fmt(st.free) + " free" : "", nb + (nb === 1 ? " book" : " books")] : ["seen " + seen]).filter(Boolean).map(x => esc(x).replace(/ /g, "\u00a0")).join(" · ")}</span>`;   // breaks between the facts, never inside one
+  const line = `${d.cloud ? "" : `<span>${batGlyph(bat)}<b>${esc(batTxt)}</b></span>`}<span class="wr">${(d.cloud ? [fmt(st.used || 0) + " used", nb + (nb === 1 ? " book" : " books")] : d.report ? [st.free != null ? fmt(st.free) + " free" : "", nb + (nb === 1 ? " book" : " books"), told] : on ? [bat.charging ? "charging" : "", st.free != null ? fmt(st.free) + " free" : "", nb + (nb === 1 ? " book" : " books")] : ["seen " + seen]).filter(Boolean).map(x => esc(x).replace(/ /g, "\u00a0")).join(" · ")}</span>`;   // breaks between the facts, never inside one
   return `<article class="dev${on ? "" : " away"}" title="${esc((i.kind || d.kind || "") + " · " + (d.host || d.ip || ""))}"><div class="row toprow" style="gap:10px"><span class="tile">${ic(devIc(d), 18, on ? "#1d1b18" : "#a19b90", 1.75)}</span>
     <div class="grow full"><div class="name"><span class="ell">${esc(d.name)}</span><span class="dot${on ? "" : " off"}"></span></div></div>${act}</div>
-    <div class="mini"><div class="name ell">${esc(d.name)}</div><div class="s13 dim ell">${d.cloud ? fmt(st.used || 0) + " used" : d.report ? "Synced " + esc(seen) : on ? esc(batTxt) + " · " + (st.free != null ? fmt(st.free) + " free" : "") : "Offline"}</div></div>
+    <div class="mini"><div class="name ell">${esc(d.name)}</div><div class="s13 dim ell">${d.cloud ? fmt(st.used || 0) + " used" : d.report ? (d.live ? "Online" : "Seen " + esc(seen)) : on ? esc(batTxt) + " · " + (st.free != null ? fmt(st.free) + " free" : "") : "Offline"}</div></div>
     <div class="stats full">${line}</div></article>`;
 }
 function libraryView() {
@@ -568,7 +570,7 @@ function libraryView() {
   const hero = all.filter(b => b.pct > 0 && b.pct < 100 && !b.going).sort((a, b) => b.pct - a.pct)[0]; if (hero) loadHero(hero);
   const quote = hero && N.items ? notesFor(hero.file).find(x => x.k === "h" && x.q) : null;   // the newest highlight in the lead book
   const margin = hero && N.items ? notesFor(hero.file).filter(x => (!quote || x.id !== quote.id) && x.q).slice(0, 2) : [];
-  const where = b => devs.map(d => !b.on.some(o => o.d === d) ? "<span></span>" : d.online ? `<span>${esc(short(d))}</span>` : `<span class="off" title="${esc(d.name)} is offline">${esc(short(d))}</span>`).join(""), grid = "";
+  const where = b => devs.map(d => !b.on.some(o => o.d === d) ? "<span></span>" : up(d) ? `<span>${esc(short(d))}</span>` : `<span class="off" title="${esc(d.name)} is ${d.report ? "asleep or off" : "offline"}">${esc(short(d))}</span>`).join(""), grid = "";
   const rows = list.map(b => `<a class="book${b.going ? " going" : ""}" href="#/book/${encodeURIComponent(b.file)}">${coverTile(b, "mini")}
       <div class="mid"><div class="ti ell">${hero && b.file === hero.file ? `<i class="nowdot" title="Reading now"></i>` : ""}${esc(b.title)}</div><div class="au ell">${b.going ? "Removed. Leaves " + esc(b.on.map(o => o.d.name).join(", ")) + " at its next sync" : esc(b.author || "")}</div>
         <div class="under"><span class="chips">${b.on.slice(0, 2).map(chip).join("")}${b.on.length > 2 ? `<span class="chip">+${b.on.length - 2}</span>` : ""}</span>${progress(b.pct)}</div></div>
@@ -601,9 +603,9 @@ function bookView(file) {
   const chRows = chs.slice(from, to).map((t, k) => { const i = from + k; return `<div class="chap${i === now ? " now" : ""}">${numbered ? "" : `<span class="n">${i + 1}</span>`}<span class="grow ell">${esc(t)}</span><span class="s13 dim">${i === now ? "Reading now" : now >= 0 && i < now ? "Read" : ""}</span></div>`; }).join("");
   const copies = b.on.map(o => {
     const d = o.d, c = by[d.id], where = c && c.ch >= 0 && chs[c.ch] ? " · " + chs[c.ch] : "";
-    const pr = !d.online ? `<span class="s13 dim">${o.pct < 0 ? "Not opened" : o.pct + "%"} when last ${d.report ? "synced" : "seen"}</span>` : o.pct < 0 ? `<span class="new">NEW</span>` : `<span class="row" style="gap:10px;min-width:0"><span class="bar"><i style="width:${o.pct}%"></i></span><span class="s13 ell"><b class="b">${o.pct}%</b><span class="dim">${esc(where)}</span></span></span>`;
-    return `<div class="copy"><span class="tile">${ic(devIc(d), 22, d.online ? "#1d1b18" : "#6b665e", 1.75)}</span>
-      <div style="min-width:0"><div class="b ell" style="line-height:20px;${d.online ? "" : "color:var(--dim)"}">${esc(d.name)}</div><div class="s13 dim ell">${esc(d.kind || "")}${d.cloud || d.report ? "" : d.online ? " · online" : " · offline"}</div></div>
+    const pr = !d.online ? `<span class="s13 dim">${o.pct < 0 ? "Not opened" : o.pct + "%"} ${d.live ? "at its last report" : "when last " + (d.report ? "synced" : "seen")}</span>` : o.pct < 0 ? `<span class="new">NEW</span>` : `<span class="row" style="gap:10px;min-width:0"><span class="bar"><i style="width:${o.pct}%"></i></span><span class="s13 ell"><b class="b">${o.pct}%</b><span class="dim">${esc(where)}</span></span></span>`;
+    return `<div class="copy"><span class="tile">${ic(devIc(d), 22, up(d) ? "#1d1b18" : "#6b665e", 1.75)}</span>
+      <div style="min-width:0"><div class="b ell" style="line-height:20px;${up(d) ? "" : "color:var(--dim)"}">${esc(d.name)}</div><div class="s13 dim ell">${esc(d.kind || "")}${d.cloud || d.report ? "" : d.online ? " · online" : " · offline"}</div></div>
       <div class="pr">${pr}</div><div class="act row" style="justify-content:flex-end"><button class="btn" data-act="remove" data-id="${esc(d.id)}" data-file="${esc(file)}" ${d.online && d.paired ? "" : "disabled"}>${d.report ? "Via the shelf" : d.online ? (d.paired ? "Remove" : "Not paired") : "Offline"}</button></div></div>`;
   }).join("");
   const away = b.on.filter(o => !o.d.online).map(o => o.d.name);
