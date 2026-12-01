@@ -1,6 +1,6 @@
 # Perch Cloud
 
-The sync backend for [Perch OS](https://github.com/JobinBiju/Perch-OS) and [Perch OS E-Paper](https://github.com/JobinBiju/Perch-OS-E-Paper): a Cloudflare Worker that lets the devices of one owner share where they are in each book. It runs on Cloudflare's free tier.
+The sync backend for [Perch OS](https://github.com/JobinBiju/Perch-OS) and [Perch OS Ink](https://github.com/JobinBiju/Perch-OS-Ink): a Cloudflare Worker that lets the devices of one owner share where they are in each book, their bookmarks and highlights, and a shelf of books. It also serves the portal page, so books can be added from any browser while every device is asleep. It runs on Cloudflare's free tier.
 
 There are no accounts. Every device of one owner holds the same long random **home key**. The Worker stores everything under a hash of that key, so one home never sees another's data, and the key itself is never stored.
 
@@ -12,7 +12,9 @@ bunx wrangler kv namespace create PERCH    # put the id it prints into wrangler.
 bunx wrangler deploy
 ```
 
-`deploy` prints the Worker's address. Give that address and a home key to each device: in a device's portal choose **Set up cloud sync**, press **Generate** for a key and save, which sends both to every paired device. Over USB the same is `sync <address> <key>` on the serial console.
+The portal page in `portal/` is a copy of the one in Perch OS; `./sync-portal.sh` refreshes it from a checkout at `../perch` before a deploy.
+
+`deploy` prints the Worker's address. Open it in a browser for the portal, and sign in with the home key. Give that address and a home key to each device: in a device's portal choose **Set up cloud sync**, press **Generate** for a key and save, which sends both to every paired device. Over USB the same is `sync <address> <key>` on the serial console.
 
 ## The contract
 
@@ -94,9 +96,59 @@ Rules:
 - **Overlapping highlights** are merged on the device that makes them, into one new item, with tombstones for the ones it replaced.
 - Up to 400 items a book.
 
+### The shelf: books for every device
+
+The portal converts an EPUB in the browser and puts the result on the shelf; each device downloads what it does not have the next time it is online. Unlike positions and notes, this stores the text of the books in your Cloudflare account.
+
+| Request | Body | Answer |
+|---|---|---|
+| `GET /v1/shelf` | | `{"owner": true, "items": [...]}`: every file and every removal. `owner` says whether this key may write: `null` while nobody has uploaded yet |
+| `PUT /v1/shelf/<file>` | the file's bytes | `{"stored": true, "f": …, "size": …, "t": …}` |
+| `GET /v1/shelf/<file>` | | the bytes, or `404` |
+| `DELETE /v1/shelf/<file>` | | `{"removed": true}`. Deleting `book.txt` removes its sidecars too, and works for a book that only the devices hold |
+
+`<file>` is `book.txt` or one of its sidecars `book.cov` (small cover), `book.cvl` (large grey cover, e-paper) and `book.img` (pictures, e-paper): `[A-Za-z0-9._-]`, at most 48 characters, up to 24 MB each and 600 MB for the shelf.
+
+```json
+{"f": "walden.txt", "size": 652000, "t": 1796109808, "title": "Walden", "author": "Henry David Thoreau"}
+{"f": "walden.cov", "size": 76804, "t": 1796109808}
+{"f": "old-book.txt", "del": 1, "t": 1796109809}
+```
+
+`t` is when the Worker stored or removed the file. It only grows for a given name, so a different `t` always means a change. `title` and `author` are read from the first two lines of a `.txt`.
+
+Rules for devices:
+
+- **Check the shelf** when the network comes up and when the library is opened, and no more than every 15 minutes otherwise.
+- **Remember the `t` applied for each name.** An item whose `t` equals the remembered one is done, even if the file is no longer on the device: a book the reader deleted on the device stays deleted until it is uploaded again.
+- **Download** an item whose `t` is new: to a temporary name, then check the byte count against `size` before it replaces the old file. Check free space first and skip what does not fit. Sidecars first and the `.txt` last, so a book appears whole. Skip sidecars the device does not use, remembering their `t`.
+- **Remove** the local file for an item with `del` and a new `t`; a removed `.txt` takes its sidecars with it. Reading places and notes are kept.
+- **The open book** is not replaced under the reader: leave it for the next check after the book is closed, or reload it at the same place.
+- Every device takes every book. There is no per-device choice.
+
+Only one home may write to the shelf: the first to upload a file. Another home's key gets `403`, so a stranger who finds the address cannot fill your storage. To hand the shelf to a different key, delete the claim: `bunx wrangler kv key delete shelf:owner --binding PERCH --remote`.
+
+### Devices
+
+| Request | Body | Answer |
+|---|---|---|
+| `PUT /v1/dev/<id>` | a report | `{"stored": true}` |
+| `GET /v1/dev` | | `{"items": [...]}`, each with its `id` and the time `t` it was stored |
+| `DELETE /v1/dev/<id>` | | `{"removed": true}` |
+
+```json
+{"name": "Perch Sticky", "kind": "3.97\u2033 E-paper", "type": "epaper", "bat": 58, "charging": 0, "free": 15100000000, "books": [{"f": "walden.txt", "pct": 33}]}
+```
+
+`<id>` is the device's own stable id (`[A-Za-z0-9_-]`, up to 32 characters). `type` is `"lcd"` or `"epaper"`, `bat` a percentage (left out on mains), `free` bytes of book storage, `pct` is -1 for a book never opened. A device sends a report after a shelf check that changed its books, and otherwise at most every six hours; the portal uses them to show devices it cannot reach. Up to 16 devices and 400 books each.
+
+### The portal page
+
+`GET /` and the page's files are static assets and need no key. `GET /v1/hello` answers `{"perch": "cloud", "shelf": true}` without a key; the page uses it to tell that it is served from the Worker rather than from a device.
+
 ## Storage
 
-Workers KV. Positions: one key per book per home, `<hash>:pos:<book>`, with the position in the key's metadata so that listing needs no further reads. Notes: `<hash>:notes:<book>`, a JSON array as the value, written only when a merge changes it. KV is eventually consistent, which is acceptable for reading positions: two devices saving the same book within the same few seconds could briefly disagree.
+Workers KV. Positions: one key per book per home, `<hash>:pos:<book>`, with the position in the key's metadata so that listing needs no further reads. Notes: `<hash>:notes:<book>`, a JSON array as the value, written only when a merge changes it. Shelf files: `<hash>:shelf:<file>`, the bytes as the value and `size`, `t`, `title`, `author` in the metadata. Device reports: `<hash>:dev:<id>`. The free tier allows 1 GB of storage, 1,000 writes and 1,000 list requests a day; a shelf check is one list request. KV is eventually consistent, which is acceptable for reading positions: two devices saving the same book within the same few seconds could briefly disagree.
 
 ## Licence
 

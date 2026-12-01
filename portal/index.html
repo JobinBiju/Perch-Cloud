@@ -1,0 +1,986 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Perch Portal</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;0,7..72,600;1,7..72,400&display=swap">
+<style>
+  :root { --bg: #f6f4ef; --card: #fff; --line: #e9e5dc; --edge: #d5cfc3; --text: #1d1b18; --dim: #6b665e; --blue: #2b5d4c; --bluebg: #e7efe9; --green: #2f7d4a; --greenbg: #e4f1e7; --red: #b42318; --redbg: #fbeceb; --off: #eeebe4; --hover: #fbfaf7; --serif: Literata, Georgia, serif; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/22px "Plus Jakarta Sans", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+  a { color: var(--blue); text-decoration: none; } a:hover { text-decoration: underline; }
+  button { font: inherit; cursor: pointer; color: inherit; } button:disabled { cursor: default; }
+  h1, h2, p { margin: 0; }
+  svg { flex: none; }
+  .dim { color: var(--dim); } .s13 { font-size: 13px; line-height: 18px; } .b { font-weight: 600; } .ell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .row { display: flex; align-items: center; } .grow { flex: 1; min-width: 0; }
+
+  /* buttons: pills 36 / 40 high */
+  .btn { background: var(--card); color: var(--text); border: 1px solid var(--edge); height: 36px; padding: 0 14px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-size: 14px; font-weight: 600; line-height: 20px; white-space: nowrap; flex: none; }
+  .btn:hover { text-decoration: none; background: var(--hover); }
+  .btn.lg { height: 36px; border-radius: 8px; font-size: 14px; }
+  .btn.pri { background: var(--text); color: #fff; border: 0; font-weight: 500; border-radius: 2px; } .btn.pri:hover { background: #000; }
+  .btn.danger { background: none; color: var(--red); border-color: #f3c2c0; }
+  .btn:disabled { background: var(--off); color: #a0a0aa; border: 0; }
+
+  header.top { height: 64px; background: var(--bg); border-bottom: 1px solid var(--line); }
+  header.top > .in { width: 960px; max-width: calc(100% - 48px); height: 100%; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; }
+  .brand { display: flex; align-items: center; gap: 8px; color: var(--text); } .brand:hover { text-decoration: none; }
+  .logo { width: 30px; height: 30px; border-radius: 8px; background: var(--text); display: inline-flex; align-items: center; justify-content: center; flex: none; }
+  .brand b { font-family: var(--serif); font-size: 21px; font-weight: 600; letter-spacing: -.2px; } .brand i { width: 1px; height: 18px; background: var(--edge); }
+  .paired { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--dim); white-space: nowrap; }
+  .hlink { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border-radius: 8px; font-size: 13px; font-weight: 600; color: var(--dim); background: none; border: 0; white-space: nowrap; } .hlink:hover { background: var(--off); color: var(--text); text-decoration: none; }
+  .hsep { width: 1px; height: 16px; background: var(--edge); }
+  .acct { position: relative; } .acct > button { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px 0 12px; border-radius: 8px; border: 1px solid transparent; background: none; font-size: 13px; color: var(--dim); white-space: nowrap; } .acct > button:hover, .acct.open > button { border-color: var(--line); background: var(--card); }
+  .acct > button b { color: var(--text); font-weight: 600; } .acct .sep { width: 3px; height: 3px; border-radius: 2px; background: var(--edge); }
+  .menu { position: absolute; right: 0; top: 40px; width: 248px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 32px rgba(29,27,24,.12); padding: 6px; z-index: 20; display: flex; flex-direction: column; }
+  .menu .mh { padding: 8px 10px 10px; border-bottom: 1px solid var(--line); margin-bottom: 4px; font-size: 13px; line-height: 18px; color: var(--dim); } .menu .mh b { display: block; color: var(--text); font-weight: 600; }
+  .menu button { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px; border: 0; border-radius: 6px; background: none; font-size: 14px; text-align: left; } .menu button:hover { background: var(--bg); } .menu .danger { color: var(--red); }
+  .pairpill { display: none; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border-radius: 16px; background: var(--greenbg); color: var(--green); font-size: 13px; font-weight: 600; border: 0; }
+  main { width: 960px; max-width: calc(100% - 48px); margin: 0 auto; padding: 32px 0 80px; display: flex; flex-direction: column; gap: 40px; }
+  section { display: flex; flex-direction: column; gap: 16px; }
+  .head { display: flex; align-items: flex-end; justify-content: space-between; min-height: 36px; gap: 12px; }
+  .head h2 { font-size: 22px; font-weight: 700; line-height: 28px; } .head .t { display: flex; align-items: baseline; gap: 10px; } .head .sub { font-family: var(--serif); font-style: italic; font-size: 16px; color: var(--dim); }
+  .head h1 { font-family: var(--serif); font-size: 32px; font-weight: 400; line-height: 40px; letter-spacing: -.4px; }
+  .head .cnum { font-size: 15px; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .strip-h { display: flex; align-items: center; gap: 8px; min-height: 32px; } .strip-h .cnum { font-size: 13px; } .strip-h.ruled { padding-bottom: 6px; }
+
+  /* devices: one strip, a cell per device */
+  .devs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); border-bottom: 1px solid var(--line); }
+  .dev { padding: 14px 20px; display: flex; flex-direction: column; gap: 6px; min-width: 0; } .dev + .dev { border-left: 1px solid var(--line); } .dev:first-child { padding-left: 0; } .dev:last-child { padding-right: 0; }
+  .dev.away { color: var(--dim); } .dev.away .stats, .dev.away .name { opacity: .6; }
+  .tile { width: 44px; height: 44px; border-radius: 12px; background: var(--bg); display: inline-flex; align-items: center; justify-content: center; flex: none; }
+  .dev .tile { width: 22px; height: 22px; border-radius: 0; background: none; justify-content: flex-start; }
+  .dev .name { font-size: 15px; font-weight: 600; line-height: 20px; display: flex; align-items: center; gap: 8px; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: #3fa362; flex: none; } .dot.off { background: none; box-shadow: inset 0 0 0 1.5px #b3ada2; }
+  .pill { height: 26px; padding: 0 10px; border-radius: 13px; font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; flex: none; }
+  .pill.on { background: var(--greenbg); color: var(--green); } .pill.off { background: var(--off); color: var(--dim); }
+  .pill i { width: 8px; height: 8px; border-radius: 50%; background: #3fa362; } .pill.off i { background: #a0a0aa; }
+  .stats { display: flex; gap: 12px; padding-left: 32px; font-size: 13px; line-height: 18px; color: var(--dim); white-space: nowrap; } .stats span { display: inline-flex; align-items: center; gap: 5px; } .stats svg { color: var(--text); } .away .stats svg { color: var(--dim); }
+  .stats b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; } .away .stats b { color: var(--dim); }
+  .foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 18px; font-size: 13px; line-height: 18px; color: var(--dim); }
+  .foot a { font-weight: 600; }
+  .tag { font-size: 13px; font-weight: 600; color: var(--dim); white-space: nowrap; } .tag.go { color: var(--text); } .tag.go:hover { text-decoration: underline; }
+  .icbtn { width: 32px; height: 32px; border-radius: 8px; border: 0; background: none; display: inline-flex; align-items: center; justify-content: center; padding: 0; color: var(--dim); } .icbtn:hover { background: var(--off); } .icbtn:disabled svg { animation: spin 1s linear infinite; } @keyframes spin { to { transform: rotate(360deg); } }
+  .dev .mini { display: none; }
+
+  /* library */
+  .search { width: 220px; height: 32px; border-radius: 0; background: none; border: 0; border-bottom: 1px solid rgba(29,27,24,.25); padding: 0 2px; padding: 0 14px; display: flex; align-items: center; gap: 8px; color: var(--dim); }
+  .search input { border: 0; outline: 0; background: none; font: inherit; color: var(--text); width: 100%; } .search:focus-within { border-color: var(--text); }
+  .drop { display: none; } body.dragging .drop { display: flex; position: fixed; inset: 16px; z-index: 30; flex-direction: column; align-items: center; justify-content: center; gap: 8px; border-radius: 16px; border: 2px dashed var(--blue); background: rgba(246,244,239,.94); color: var(--dim); text-align: center; font-size: 14px; }
+  .drop b { color: var(--text); font-family: var(--serif); font-size: 24px; font-weight: 500; line-height: 32px; }
+  .list { }
+  .ruled { border-bottom: 1px solid var(--text); padding-bottom: 12px; }
+  .cols, .book { display: grid; grid-template-columns: 36px minmax(0, 1fr) 64px 208px 156px; column-gap: 32px; align-items: center; }
+  .cols { height: 36px; border-bottom: 1px solid var(--line); font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: #8c867c; }
+  .book { height: 72px; border-bottom: 1px solid var(--line); color: var(--text); } .book:hover { text-decoration: none; background: rgba(29,27,24,.025); }
+  .book .mid { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .nc { font-size: 14px; font-variant-numeric: tabular-nums; text-align: center; } .nc .none { color: #a8a296; } .cols .nc { font-size: 11px; text-align: center; }
+  .where { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .where { display: flex; gap: 16px; } .where .away { color: #8a857c; display: inline-flex; align-items: center; gap: 6px; } .where .away::before { content: ""; width: 6px; height: 6px; border-radius: 50%; box-shadow: inset 0 0 0 1.25px currentColor; }
+  
+  .pfoot { display: flex; justify-content: space-between; gap: 16px; padding-top: 14px; font-size: 13px; color: var(--dim); }
+  .cover { position: relative; width: 40px; height: 60px; border-radius: 2px 3px 3px 2px; box-shadow: inset 3px 0 0 rgba(0,0,0,.16), inset 4px 0 0 rgba(255,255,255,.07), 0 1px 2px rgba(29,27,24,.2); display: flex; flex-direction: column; justify-content: space-between; padding: 5.2em 3em 4.4em 6.6em; font-size: 1px; color: #f4ede1; flex: none; overflow: hidden; text-align: left; }
+  .cover .ct { font-family: var(--serif); font-weight: 600; font-size: calc(var(--k) * 1em); line-height: 1.1; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+  
+  .cover .ca { font-size: 3.4em; font-weight: 600; line-height: 1.2; letter-spacing: .04em; text-transform: uppercase; opacity: .75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+  .book .ti { font-family: var(--serif); font-size: 17px; font-weight: 500; line-height: 22px; letter-spacing: -.1px; } .book .au { font-family: var(--serif); font-style: italic; font-size: 14px; line-height: 20px; color: var(--dim); }
+  .chips { display: flex; gap: 6px; min-width: 0; }
+  .chip { height: 22px; padding: 0; font-size: 13px; font-weight: 500; line-height: 22px; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; flex: none; }
+  .chip.off { color: var(--dim); }
+  .prog { display: grid; grid-template-columns: 44px 96px; align-items: center; column-gap: 12px; width: 100%; font-size: 13px; color: var(--dim); }
+  .bar { position: relative; width: 100%; height: 3px; border-radius: 2px; background: rgba(29,27,24,.12); flex: none; } .bar i { position: absolute; left: 0; top: 0; height: 3px; border-radius: 2px; background: var(--text); }
+  .prog b { font-size: 14px; font-weight: 500; color: var(--text); font-variant-numeric: tabular-nums; display: flex; justify-content: flex-end; }
+  .prog .fin { grid-column: 1 / 3; display: inline-flex; align-items: center; gap: 6px; color: var(--text); font-weight: 500; font-size: 14px; }
+  .new { font-size: 13px; font-weight: 600; color: var(--blue); text-align: right; }
+  .more { width: 16px; height: 32px; display: inline-flex; align-items: center; justify-content: flex-end; } .book:hover .more svg { stroke: var(--text); }
+  .hint { justify-content: space-between; gap: 16px; padding-top: 2px; } .legend { display: flex; gap: 20px; } .legend span { display: inline-flex; align-items: center; gap: 8px; } .legend i { width: 8px; height: 8px; border-radius: 50%; } .legend .on { background: var(--text); } .legend .ring { box-shadow: inset 0 0 0 1.5px #a8a296; }
+  .empty { padding: 36px 20px; text-align: center; color: var(--dim); }
+  .fab { display: none; }
+
+  /* dialog */
+  .scrim { position: fixed; inset: 0; background: rgba(29,27,24,.42); display: flex; align-items: flex-start; justify-content: center; padding: 96px 16px 24px; overflow: auto; z-index: 10; }
+  .dialog { width: 560px; max-width: 100%; background: var(--card); border-radius: 20px; box-shadow: 0 24px 64px rgba(29,27,24,.28); padding: 28px; display: flex; flex-direction: column; gap: 20px; }
+  .dialog h2 { font-size: 22px; font-weight: 700; line-height: 28px; } .grab { display: none; }
+  .x { width: 32px; height: 32px; border-radius: 16px; background: var(--bg); border: 0; display: inline-flex; align-items: center; justify-content: center; padding: 0; }
+  .file { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); } .file:last-child { border-bottom: 0; }
+  .fic { width: 36px; height: 36px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; flex: none; background: var(--bluebg); } .fic.ok { background: var(--greenbg); } .fic.err { background: var(--redbg); }
+  .file .st { font-size: 13px; line-height: 18px; color: var(--dim); display: flex; align-items: center; gap: 8px; min-height: 18px; } .file.err .st { color: var(--red); }
+  .thin { position: relative; flex: 1; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; } .thin i { position: absolute; left: 0; top: 0; height: 4px; border-radius: 2px; background: var(--blue); }
+  .thin.busy i { width: 40%; animation: slide 1.1s linear infinite; } @keyframes slide { from { left: -40%; } to { left: 100%; } }
+  .rm { width: 28px; height: 28px; border-radius: 14px; border: 0; background: none; padding: 0; display: inline-flex; align-items: center; justify-content: center; flex: none; } .rm:hover { background: var(--bg); }
+  .morefiles { height: 44px; border-radius: 12px; border: 1.5px dashed var(--edge); background: none; color: var(--dim); display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .cap { font-size: 12px; font-weight: 600; letter-spacing: .6px; text-transform: uppercase; color: var(--dim); }
+  .target { display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); cursor: pointer; }
+  .target.sel { border-color: var(--blue); background: var(--bluebg); } .target.dis { cursor: default; } .target.dis .b { color: var(--dim); }
+  .target input { position: absolute; opacity: 0; pointer-events: none; }
+  .box { width: 22px; height: 22px; border-radius: 7px; border: 1.5px solid var(--edge); background: var(--card); display: inline-flex; align-items: center; justify-content: center; flex: none; }
+  .sel .box, .box.on { background: var(--blue); border-color: var(--blue); } .dis .box { background: var(--bg); border-color: var(--line); }
+  .dfoot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 4px; flex-wrap: wrap; }
+
+  /* book page */
+  .back { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; height: 32px; color: var(--dim); font-weight: 600; }
+  .bookpage { display: grid; grid-template-columns: 280px minmax(0, 1fr); column-gap: 48px; align-items: start; }
+  .bookpage .left { display: flex; flex-direction: column; gap: 24px; }
+  .bigcover { width: 280px; height: 420px; border-radius: 3px 6px 6px 3px; font-size: 7px; } .bigcover .ct { font-size: 4.4em; -webkit-line-clamp: 5; } .cover.sm .ca { display: none; } .cover.xs { width: 36px; height: 54px; padding: 0; } .cover.xs .ct, .cover.xs .ca { display: none; } .cover.xs::after { content: ""; position: absolute; left: 30%; right: 16%; top: 22%; border-top: 1px solid rgba(244,237,225,.4); } .bigcover { box-shadow: inset 8px 0 0 rgba(0,0,0,.16), inset 10px 0 0 rgba(255,255,255,.07), 0 12px 32px rgba(29,27,24,.18); }
+  .facts { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 12px; } .facts div { display: flex; flex-direction: column; gap: 2px; } .facts b { font-weight: 600; }
+  .bookpage h1 { font-family: var(--serif); font-size: 40px; font-weight: 500; line-height: 48px; letter-spacing: -.5px; }
+  .sub h2 { font-size: 17px; font-weight: 700; line-height: 24px; }
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 4px 20px; }
+  .copy { min-height: 72px; display: grid; grid-template-columns: 44px 200px minmax(0, 1fr) 104px; column-gap: 16px; align-items: center; border-bottom: 1px solid var(--line); } .copy:last-child { border-bottom: 0; }
+  .copy .bar { width: 96px; flex: none; }
+  .chap { height: 44px; display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); } .chap:last-child { border-bottom: 0; } .chap .n { width: 28px; color: var(--dim); font-variant-numeric: tabular-nums; flex: none; }
+  .chap.now { color: var(--blue); font-weight: 600; } .chap.now .n, .chap.now .s13 { color: var(--blue); }
+
+  /* pairing */
+  .pairwrap { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; padding: 24px 16px; }
+  .paircard { width: 460px; max-width: 100%; background: var(--card); border: 1px solid var(--line); border-radius: 24px; padding: 40px; display: flex; flex-direction: column; gap: 24px; }
+  .paircard h1 { font-size: 28px; font-weight: 800; line-height: 36px; letter-spacing: -.3px; }
+  .devchip { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 14px; border-radius: 14px; background: var(--bg); }
+  .code { display: flex; align-items: center; justify-content: center; gap: 10px; }
+  .code input { width: 56px; height: 68px; border-radius: 12px; background: var(--card); border: 1.5px solid var(--edge); text-align: center; font: inherit; font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text); outline: 0; padding: 0; }
+  .code input:focus { border: 2px solid var(--blue); box-shadow: 0 0 0 4px var(--bluebg); } .code i { width: 10px; height: 2px; border-radius: 1px; background: var(--edge); }
+  .keep { display: flex; align-items: center; gap: 10px; cursor: pointer; } .keep input { position: absolute; opacity: 0; }
+  .wide { height: 48px; border-radius: 14px; width: 100%; font-size: 15px; }
+  .msg { text-align: center; font-size: 13px; color: var(--red); min-height: 18px; margin-top: -12px; }
+  .field { display: flex; flex-direction: column; gap: 6px; } .field input { height: 44px; border-radius: 12px; border: 1px solid var(--edge); padding: 0 14px; font: inherit; color: var(--text); outline: 0; width: 100%; min-width: 0; } .field input:focus { border-color: var(--blue); box-shadow: 0 0 0 4px var(--bluebg); }
+  .syncline { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--dim); padding: 0 4px; }
+  .toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: var(--text); color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 14px; z-index: 20; max-width: calc(100% - 32px); }
+
+  /* tabs: Library and Notes */
+  .tabs { display: flex; gap: 4px; margin-left: 40px; margin-right: auto; align-self: stretch; }
+  .tabs a { height: 64px; margin-bottom: -1px; padding: 0 14px; display: inline-flex; align-items: center; gap: 8px; border-bottom: 2px solid transparent; color: var(--dim); font-weight: 600; } .tabs a:hover { text-decoration: none; color: var(--text); }
+  .tabs a.on { border-bottom-color: var(--text); color: var(--text); font-weight: 700; }
+  .cnt { align-self: flex-start; margin-top: 19px; color: rgba(29,27,24,.6); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; margin-left: -4px; }
+  .mtabs { display: none; }
+
+  /* notes */
+  .nwrap { display: grid; grid-template-columns: 220px minmax(0, 1fr); column-gap: 40px; align-items: start; }
+  .aside { position: sticky; top: 24px; display: flex; flex-direction: column; gap: 24px; }
+  .flt { display: flex; flex-direction: column; gap: 2px; }
+  .flt a { min-height: 40px; padding: 8px 12px; border-radius: 10px; display: flex; align-items: center; gap: 10px; color: var(--text); font-weight: 600; line-height: 20px; } .flt a:hover { background: #eeebe4; text-decoration: none; }
+  .flt a.on { background: var(--card); box-shadow: 0 1px 2px rgba(29,27,24,.08); } .flt a .n { margin-left: auto; color: var(--dim); font-size: 13px; font-weight: 600; } .flt .bk { font-weight: 500; }
+  .nhead { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .nhead h1 { font-family: var(--serif); font-size: 32px; font-weight: 400; line-height: 40px; letter-spacing: -.4px; }
+  .nlist { display: flex; flex-direction: column; gap: 16px; }
+  .nbook { background: var(--card); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
+  .nbook > header { display: flex; align-items: center; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--line); color: var(--text); } .nbook > header:hover { text-decoration: none; background: var(--hover); }
+  .cover.sm { width: 28px; height: 42px; font-size: .7px; } .bigcover .ca { display: block; }
+  .note { padding: 16px 20px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; } .note:last-child { border-bottom: 0; }
+  .quote { font-family: Literata, Georgia, serif; font-size: 16px; line-height: 26px; font-style: italic; border-left: 3px solid #e8b931; padding-left: 12px; }
+  .mtext { font-family: Literata, Georgia, serif; font-size: 16px; line-height: 26px; color: var(--dim); } .mtext.s13 { font-family: inherit; font-size: 13px; line-height: 18px; }
+  .nbox { display: flex; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--bg); font-size: 14px; line-height: 20px; white-space: pre-wrap; }
+  .nbox svg { margin-top: 2px; }
+  .meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 30px; }
+  .meta > span:first-child { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .lnk { height: 30px; padding: 0 10px; border-radius: 15px; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--blue); background: none; border: 0; white-space: nowrap; } .lnk:hover { background: var(--bluebg); }
+  .icb { width: 30px; height: 30px; border-radius: 15px; border: 0; background: none; display: inline-flex; align-items: center; justify-content: center; padding: 0; flex: none; } .icb:hover { background: var(--bg); }
+  .nedit { display: flex; flex-direction: column; gap: 8px; }
+  .nedit textarea { width: 100%; min-height: 76px; border-radius: 10px; border: 1px solid var(--edge); padding: 10px 12px; font: inherit; font-size: 14px; line-height: 20px; color: var(--text); resize: vertical; outline: 0; } .nedit textarea:focus { border-color: var(--blue); box-shadow: 0 0 0 4px var(--bluebg); }
+  .kchips { display: none; } .expfab { display: none; }
+  .notice { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 28px; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+
+  /* library page: one section header, the lead book, a typeset index, the devices last */
+  main { gap: 56px; }
+  .sh { display: flex; align-items: center; gap: 12px; min-height: 36px; padding-bottom: 10px; border-bottom: 1px solid var(--text); } .sh .dim2 { color: #9a948a; }
+  .sh .search { width: 180px; height: 32px; border: 0; padding: 0; } .sh .search input::placeholder { color: #9a948a; }
+  .sh .btn { height: 32px; border-radius: 2px; font-size: 13px; padding: 0 12px; background: none; }
+  .hero { display: grid; grid-template-columns: 200px minmax(0, 1fr); column-gap: 48px; padding-top: 32px; }
+  .cover.md { width: 200px; height: 300px; font-size: 5px; padding: 0 0 0 1em; justify-content: center; align-items: center; text-align: center; box-shadow: inset 6px 0 0 rgba(0,0,0,.18), inset 7px 0 0 rgba(255,255,255,.08), 0 12px 28px rgba(29,27,24,.18); }
+  .cover.md::before { content: ""; position: absolute; inset: 14px 14px 14px 20px; border: 1px solid rgba(244,237,225,.3); }
+  .cover.md .ct { font-size: 26px; line-height: 1.12; padding: 0 28px; -webkit-line-clamp: 4; overflow-wrap: normal; }
+  .cover.md .ct::after { content: ""; display: block; width: 32px; margin: 16px auto 0; border-top: 1px solid rgba(244,237,225,.55); }
+  .cover.md .ca { display: block; font-size: 11px; line-height: 16px; letter-spacing: .18em; margin-top: 16px; overflow: visible; }
+  .htx { display: flex; flex-direction: column; justify-content: space-between; gap: 24px; min-width: 0; min-height: 300px; }
+  .hk { font-size: 13px; color: var(--dim); } .hero h2 { font-family: var(--serif); font-size: 56px; font-weight: 500; line-height: 60px; letter-spacing: -1px; } .hau { font-family: var(--serif); font-style: italic; font-size: 20px; line-height: 28px; color: var(--dim); margin-top: 8px; }
+  .hfoot { display: flex; flex-direction: column; gap: 20px; } .hp { display: grid; grid-template-columns: minmax(0, 1fr) 48px; align-items: center; gap: 16px; } .hp b { font-size: 15px; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+  .hero .btn.pri { height: 40px; border-radius: 2px; padding: 0 20px; } .hero .btn.pri:hover { text-decoration: none; } .ulink { font-size: 14px; color: var(--text); text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 4px; } .ulink:hover { text-decoration-color: var(--text); }
+  .cols, .book { display: grid; grid-template-columns: minmax(0, 1fr) 200px 56px 168px; column-gap: 32px; align-items: center; }
+  .cols.wc, .book.wc { grid-template-columns: 36px minmax(0, 1fr) 200px 56px 168px; }
+  .cols { height: 40px; } .book { height: 68px; }
+  .where { display: flex; gap: 14px; font-size: 14px; } .where .away { color: #8a857c; font-style: normal; display: inline; } .where .away::before { content: none; }
+  .nc { text-align: right; } .cols .ph { text-align: right; }
+  .prog { display: grid; grid-template-columns: minmax(0, 1fr) 44px; column-gap: 12px; align-items: center; max-width: none; }
+  .prog b { font-weight: 500; justify-content: flex-end; } .prog .fin, .prog .new { grid-column: 1 / 3; justify-self: end; } .prog .fin { font-family: var(--serif); font-style: italic; font-size: 15px; color: var(--dim); }
+  .devs { border-bottom: 0; } .dev { padding-top: 16px; } .stats b { font-weight: 500; }
+  /* round 11 */
+  .lead .hero { padding-top: 8px; } .hero h2 { font-size: 44px; line-height: 50px; margin-top: 10px; } .hk { font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text); }
+  .hq { margin: 0; font-family: var(--serif); font-size: 19px; line-height: 29px; color: var(--text); max-width: 34em; padding-left: 18px; border-left: 2px solid #c9a227; } .hq cite { display: block; margin-top: 6px; font-family: inherit; font-style: normal; font-size: 12px; line-height: 18px; color: var(--dim); font-family: "Plus Jakarta Sans", sans-serif; }
+  .cover.md { box-shadow: inset 6px 0 0 rgba(0,0,0,.18), inset 7px 0 0 rgba(255,255,255,.08), 0 1px 0 rgba(29,27,24,.25), 0 8px 16px rgba(29,27,24,.12); }
+  .cover.md .ct { font-size: 17px; line-height: 1.3; letter-spacing: .16em; text-transform: uppercase; font-weight: 600; padding: 0 24px; } .cover.md .ca { font-family: var(--serif); font-style: italic; text-transform: none; letter-spacing: 0; font-size: 14px; }
+  .cover.md .ct::after { width: 20px; margin-top: 18px; }
+  .cover.sp { width: 28px; height: 42px; padding: 0; border-radius: 1px 2px 2px 1px; } .cover.sp .ct, .cover.sp .ca { display: none; }
+  .cols { color: #6b675f; } .where { display: grid; gap: 0; } .cols .where span { font-size: 11px; } .cols .away { color: #a8a296; }
+  .nc, .prog b { font-variant-numeric: tabular-nums; } .cols .nc { text-align: right; }
+  .sh { align-items: flex-end; min-height: 44px; padding-bottom: 12px; } .sh sup { font-size: 10px; margin-left: 3px; vertical-align: 6px; color: var(--dim); }
+  .sh .btn, .hero .btn.pri { height: 36px; border-radius: 2px; }
+  .foot2 .sh { border-bottom-color: var(--line); } .foot2 .sh .cap { font-size: 11px; } .dev { padding-top: 14px; } .tag { font-size: 12px; font-weight: 500; color: var(--dim); } .tag.go { color: var(--text); font-weight: 600; }
+  .colophon { margin-top: 24px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 12px; color: #9a948a; }
+  /* round 12 */
+  .htx { max-width: 720px; } .hk { color: #6b675f; }
+  .hq { font-style: italic; font-size: 24px; line-height: 34px; border-left: 0; padding-left: 0; position: relative; max-width: 30em; } .hq .qm { position: absolute; left: -.5em; top: 0; color: #c9a227; } .hq cite { color: #6b675f; font-style: normal; margin-top: 10px; }
+  .ruler { display: flex; flex-direction: column; gap: 10px; } .ticks { display: flex; align-items: flex-end; justify-content: space-between; height: 20px; border-bottom: 1px solid rgba(29,27,24,.2); } .ticks i { width: 2px; height: 8px; background: rgba(29,27,24,.22); } .ticks i.r { background: var(--text); height: 12px; } .ticks i.c { width: 3px; height: 20px; background: #b8901c; }
+  .rl { display: flex; gap: 12px; align-items: baseline; font-size: 13px; color: #6b675f; } .rl b { font-size: 15px; color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .cover.md { background-image: linear-gradient(90deg, rgba(0,0,0,.22), rgba(0,0,0,0) 14px, rgba(255,255,255,.05) 16px, rgba(0,0,0,0) 30px) !important; box-shadow: 0 1px 0 rgba(29,27,24,.3), 0 14px 24px -12px rgba(29,27,24,.45); } .cover.md .ct, .cover.md .ca { color: #d9c08a; } .cover.md::before { border-color: rgba(217,192,138,.4); } .cover.md .ct::after { border-color: rgba(217,192,138,.6); }
+  .cover.sp { width: 4px; height: 40px; border-radius: 1px; box-shadow: none; }
+  .where i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; } .where i.on { background: var(--text); } .where i.ring { box-shadow: inset 0 0 0 1.5px #8a857c; } .where > span { display: flex; justify-content: center; } .cols .where span { justify-content: center; }
+  .now { margin-left: 10px; font-family: "Plus Jakarta Sans", sans-serif; font-style: normal; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: #a88516; }
+  .cnum2 { font-size: 12px; font-weight: 600; color: #8a857c; font-variant-numeric: tabular-nums; } .cnt { align-self: auto; margin: 0 0 0 -2px; font-size: 13px; }
+  .sh { align-items: center; } .sh .search { width: 200px; border-bottom: 1px solid var(--edge); height: 30px; } .tbtn { display: inline-flex; align-items: center; gap: 6px; height: 30px; white-space: nowrap; padding: 0; border: 0; background: none; font-size: 13px; font-weight: 600; color: var(--text); } .tbtn:hover { text-decoration: underline; } .tbtn:disabled { color: var(--dim); }
+  .sh .meta { font-size: 13px; color: #6b675f; margin-right: 16px; }
+  .foot2 .dev .tile { display: none; } .foot2 .stats { padding-left: 0; } .tag, .tag.go { font-size: 13px; font-weight: 500; color: #6b675f; } .tag.go { text-decoration: underline; text-underline-offset: 3px; }
+  .colophon, .dev.away .stats, .dev.away .name { color: #6b675f; opacity: 1; }
+  /* round 13 */
+  .book { grid-template-columns: 28px minmax(0, 1fr) 56px 200px !important; height: 80px; } .cols { grid-template-columns: 28px minmax(0, 1fr) 56px 200px !important; }
+  .cover.mini { width: 28px; height: 42px; padding: 0; border-radius: 1px 2px 2px 1px; box-shadow: inset 2px 0 0 rgba(0,0,0,.2), 0 1px 0 rgba(29,27,24,.25); } .cover.mini .ct, .cover.mini .ca { display: none; } .cover.mini::after { content: ""; position: absolute; inset: 4px 3px 4px 6px; border: 1px solid rgba(217,192,138,.45); }
+  .book .on { font-size: 12px; line-height: 16px; color: #6b675f; margin-top: 3px; } .book .on .off { color: #9a948a; }
+  .book .mid { gap: 0; } .book .au { font-size: 14px; line-height: 19px; }
+  .now { font-family: var(--serif); font-style: italic; text-transform: none; letter-spacing: 0; font-size: 13px; font-weight: 400; color: #8a6a12; }
+  .nc { font-family: "Plus Jakarta Sans", sans-serif; font-size: 14px; }
+  .prog { grid-template-columns: minmax(0, 1fr) 72px; column-gap: 14px; } .prog b { font-size: 14px; } .prog .fin { font-family: var(--serif); font-style: italic; font-weight: 400; color: var(--text); font-size: 15px; grid-column: auto; justify-self: end; }
+  .hl { position: relative; height: 1px; background: rgba(29,27,24,.25); } .hl i { position: absolute; left: 0; top: -1px; height: 3px; background: var(--text); } .hl i::after { content: ""; position: absolute; right: -1px; top: -4px; width: 2px; height: 11px; background: #b8901c; } .hl.done i::after { display: none; }
+  .st { font-family: var(--serif); font-size: 24px; font-weight: 500; line-height: 30px; letter-spacing: -.2px; } .sh .cnum2 { font-size: 15px; font-weight: 400; color: #8a857c; }
+  .sh .search { border-bottom: 0; } .tbtn.addbtn { height: 36px; padding: 0 14px; border: 0; border-radius: 2px; background: var(--text); color: #fff; font-weight: 500; } .tbtn.addbtn:hover { text-decoration: none; background: #000; }
+  .tbtn.scan, .ulink, .tag.go { font-weight: 500; color: var(--text); text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 4px; }
+  .lead .hero { align-items: stretch; } .cover.md { height: 320px; } .htx { min-height: 320px; gap: 18px; } .hero h2 { font-size: 52px; line-height: 56px; } .hq { font-size: 22px; line-height: 32px; max-width: 26em; text-wrap: balance; }
+  .ticks { position: relative; } .ticks i { position: relative; } .ticks i.ten { height: 14px; } .ticks i.r.ten { height: 16px; } .ticks i em { position: absolute; top: 24px; left: 50%; transform: translateX(-50%); font-style: normal; font-size: 10px; line-height: 12px; color: #8a857c; font-variant-numeric: tabular-nums; }
+  .ticks i.m::before { content: ""; position: absolute; left: 50%; bottom: -8px; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; background: #b8901c; } .ruler { gap: 22px; }
+  .dot { background: #5e7f64; } .dev.away { opacity: .55; } .dev.away .stats, .dev.away .name { color: inherit; }
+  .devs .dev { display: flex; flex-direction: column; } .colophon { margin-top: 32px; } main { padding-bottom: 48px; }
+  /* round 14 */
+  .ticks { border-bottom: 0; height: 14px; align-items: flex-end; overflow: visible; } .ticks i, .ticks i.r, .ticks i.ten, .ticks i.r.ten { height: 14px; width: 2px; } .ticks i { background: #cfcac0; } .ticks i.r { background: var(--text); }
+  .ticks i.c { height: 22px; width: 3px; } .ticks i em { top: 20px; font-size: 12px; color: #6b675e; line-height: 14px; }
+  .ticks i .here { font-style: normal; position: absolute; bottom: 28px; left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+  .ticks i.m::before { bottom: auto; top: -10px; } .ruler { gap: 0; padding: 30px 0 22px; }
+  .cover.md, .htx { height: 340px; min-height: 0; } .htx { justify-content: space-between; gap: 0; }
+  .hq cite { font-size: 13px; } .hq { margin-top: 4px; }
+  .cover.md { justify-content: flex-start; padding-top: 72px; } .cover.md .orn { position: absolute; bottom: 30px; left: 50%; transform: translateX(-30%); font-family: var(--serif); font-size: 20px; color: #d9c08a; opacity: .8; } .cover .orn { display: none; } .cover.md .orn { display: block; }
+  .book, .cols { grid-template-columns: 28px minmax(0, 1fr) 176px 56px 200px !important; } .book { height: 76px; }
+  .dvs { display: flex; gap: 12px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text); } .dvs .off { color: #8a857c; display: inline-flex; align-items: center; gap: 5px; } .dvs .off::before { content: ""; width: 6px; height: 6px; border-radius: 50%; box-shadow: inset 0 0 0 1.25px currentColor; }
+  .nowdot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #b8901c; margin: 0 8px 3px 0; vertical-align: middle; }
+  .nc .none { color: #c9c5bb; } .hl i::after { display: none; } .prog b { font-family: "Plus Jakarta Sans", sans-serif; font-style: normal; font-size: 14px; font-weight: 500; color: var(--text); }
+  .cover.mini.v1 { background-image: linear-gradient(transparent 62%, rgba(0,0,0,.25) 62%, rgba(0,0,0,.25) 74%, transparent 74%); } .cover.mini.v1::after { inset: auto; border: 0; }
+  .cover.mini.v2::after { inset: 0 auto 0 6px; width: 3px; border: 0; background: rgba(217,192,138,.5); }
+  .cover.mini.v3::after { inset: 14px 9px auto 9px; height: 8px; border: 0; border-top: 1px solid rgba(217,192,138,.55); border-bottom: 1px solid rgba(217,192,138,.55); }
+  .foot2 .sh { border-bottom-color: var(--text); } .sh .search { border-bottom: 1px solid var(--edge); width: 220px; }
+  .tag, .tag.go { font-size: 13px; } .tag.go { text-decoration: underline; } .stats { font-size: 13px; color: #6b675e; }
+  .tabs a { position: relative; border-bottom-color: transparent !important; } .tabs a.on::after { content: ""; position: absolute; left: 14px; right: 14px; bottom: 0; height: 2px; background: var(--text); }
+  .cnt { font-size: 12px; align-self: flex-start; margin-top: 21px; }
+  /* round 15 */
+  .lead .hero { grid-template-columns: 220px minmax(0, 1fr) 200px; column-gap: 40px; }
+  .cover.md, .htx { height: 330px; } .cover.md { width: 220px; padding-top: 70px; background-image: linear-gradient(90deg, rgba(0,0,0,.28) 0, rgba(0,0,0,.12) 12px, rgba(255,255,255,.1) 13px, rgba(255,255,255,0) 15px, rgba(0,0,0,.08) 16px, rgba(0,0,0,0) 30px) !important; box-shadow: 0 1px 1px rgba(29,27,24,.35), 0 6px 10px -4px rgba(29,27,24,.35); } .cover.md .orn { font-size: 30px; bottom: 34px; }
+  .hau { font-family: "Plus Jakarta Sans", sans-serif; font-style: normal; font-size: 13px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: #6b675e; margin-top: 12px; }
+  .hq { font-size: 28px; line-height: 38px; margin-top: 0; } .hero h2 { font-size: 48px; line-height: 52px; }
+  .margin { display: flex; flex-direction: column; gap: 18px; padding-top: 2px; border-left: 1px solid var(--line); padding-left: 24px; } .margin .cap { font-size: 11px; color: #6b675e; }
+  .mnote { display: flex; flex-direction: column; gap: 6px; color: var(--text); } .mnote:hover { text-decoration: none; } .mnote span { font-family: var(--serif); font-style: italic; font-size: 15px; line-height: 22px; } .mnote em { font-style: normal; font-size: 12px; color: #6b675e; } .mnote:hover span { text-decoration: underline; text-decoration-color: var(--edge); }
+  .ticks i { background: rgba(29,27,24,.25); } .ticks i.c { background: var(--text); height: 14px; width: 2px; } .ticks i .here { bottom: auto; top: 20px; font-size: 12px; } .ticks i.ten em { top: 20px; } .ticks i.c.ten em, .ticks i:has(.here) em { display: none; }
+  .ruler { padding: 22px 0 26px; }
+  .book, .cols { grid-template-columns: 28px 340px minmax(0, 1fr) 48px 200px !important; } .dvs { display: grid; column-gap: 14px; justify-content: start; }
+  .cols .lg { margin-left: 8px; letter-spacing: 0; text-transform: none; font-weight: 500; color: #8a857c; }
+  .nc { text-align: right; } .book .mid { position: relative; } .nowdot { position: absolute; left: -26px; top: 9px; margin: 0; }
+  .hl { height: 1px; } .hl i { height: 2px; top: -.5px; } .prog .fin { font-family: var(--serif); font-style: italic; font-weight: 400; font-size: 15px; }
+  .devs { column-gap: 40px; } .dev, .dev + .dev, .dev:first-child, .dev:last-child { border-left: 0; padding-left: 0; padding-right: 0; } .stats span { gap: 6px; } .stats svg { color: var(--text); }
+  .tbtn.ul { border: 0; height: 30px; padding: 0; text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 4px; } .tbtn.ul:hover { background: none; color: var(--text); text-decoration-color: var(--text); }
+  @media (max-width: 760px) {
+    .tabs { display: none; } .mtabs { display: flex; margin: 12px 16px 0; padding: 4px; border-radius: 22px; background: var(--off); }
+    .mtabs a { flex: 1; height: 36px; border-radius: 18px; display: flex; align-items: center; justify-content: center; gap: 6px; color: var(--dim); font-weight: 600; } .mtabs a:hover { text-decoration: none; }
+    .mtabs a.on { background: var(--card); box-shadow: 0 1px 2px rgba(29,27,24,.12); color: var(--text); font-weight: 700; } .mtabs .cnt { margin: 0; align-self: auto; font-size: 13px; } .hint { display: none !important; }
+    .nmain { padding-top: 14px; gap: 14px; } .nwrap { grid-template-columns: 1fr; padding: 0 16px; } .aside, .nhead { display: none; }
+    .kchips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 0 16px; } .kchips::-webkit-scrollbar { display: none; }
+    .kchip { flex: none; height: 32px; padding: 0 12px; border-radius: 16px; background: var(--card); color: var(--text); border: 1px solid var(--edge); font-size: 14px; font-weight: 600; line-height: 30px; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; } .kchip:hover { text-decoration: none; }
+    .kchip.on { background: var(--text); color: #fff; border-color: var(--text); }
+    .nlist { gap: 12px; } .nbook > header { padding: 12px 14px; } .note { padding: 14px; } .quote, .mtext { font-size: 15px; line-height: 24px; }
+    .expfab { display: flex; position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 16px 28px; background: linear-gradient(rgba(242,242,247,0), var(--bg) 28%); z-index: 5; } .expfab .btn { width: 100%; height: 48px; border-radius: 14px; font-size: 15px; }
+    .notesec .note:nth-child(n+2) { display: none; }
+    header.top { height: 56px; } header.top > .in { max-width: calc(100% - 32px); } .logo { width: 30px; height: 30px; border-radius: 8px; } .acct > button b { display: none; }
+    main { max-width: 100%; width: 100%; padding: 20px 0 96px; gap: 24px; } section { gap: 12px; } .head { padding: 0 16px; } .head h2 { font-size: 20px; }
+    .devs { display: flex; gap: 10px; padding: 0 16px; overflow-x: auto; scrollbar-width: none; } .devs::-webkit-scrollbar { display: none; }
+    .dev { flex: none; width: 156px; padding: 14px; gap: 10px; } .dev .full { display: none; } .dev .mini { display: block; } .dev .tile { width: 40px; height: 40px; border-radius: 10px; }
+    .dev .toprow { justify-content: space-between; } .dev .name { font-size: 16px; line-height: 22px; } .dev .pill { background: none; padding: 0; height: auto; }
+    .scan span, .addbtn { display: none; } .scan { width: 36px; padding: 0; }
+    .lib { padding: 0 16px; } .lib .head { padding: 0; } .search { width: 160px; } .drop { display: none; } .cols { display: none; }
+    .book { display: flex; height: auto; gap: 14px; padding: 12px 14px; align-items: center; } .book .cover { width: 44px; height: 66px; font-size: 1.1px; } .dc { display: none; }
+    .book .under .prog { width: 112px; flex: none; } .lead, .foot2 { padding: 0 16px; } .margin { display: none; } .lead .hero, .hero { grid-template-columns: 1fr !important; row-gap: 24px; padding-top: 4px; } .hero .cover.md { width: 140px; height: 210px; font-size: 3.5px; } .cover.md .ct { font-size: 12px; padding: 0 14px; } .cover.md .ca { font-size: 11px; margin-top: 10px; } .cover.md::before { inset: 8px 8px 8px 12px; }
+    .htx { min-height: 0; max-width: none; height: auto !important; } .hero .cover.md { height: 210px !important; width: 140px !important; padding-top: 40px; } .hero h2 { font-size: 34px; line-height: 38px; } .hq { font-size: 19px; line-height: 28px; } .hero .row { flex-wrap: wrap; }
+    .book .under .chips { display: none; } .book .under { justify-content: flex-end; } .book .on { margin-top: 2px; } .book .cover.mini { width: 32px; height: 48px; }
+    .sh .meta, .sh .cnum2 { display: none; } .sh .search { width: 120px; } .st { font-size: 22px; } .foot2 .devs { padding: 0; } .colophon { margin-top: 20px; } .shelves { display: flex; overflow-x: auto; gap: 20px; padding: 16px 16px 4px; scrollbar-width: none; } .sbook { flex: none; width: 128px; } .shelf .strip-h { padding: 0 16px; } .book .ti { max-width: none; } .book > .nc, .book > .where, .book > .dvs, .head .sub, .pfoot span + span { display: none; } .strip-h.ruled, .head.ruled { border-bottom: 0; } .book .cover.xs { width: 36px; height: 54px; } .pfoot { padding: 14px 0 0; } .book .under .chips { min-width: 0; overflow: hidden; } .lib .head .cnum { display: none; } .lib .head h1 { white-space: nowrap; } .chips { gap: 10px; }
+    .devs { background: none; border: 0; border-radius: 0; } .dev, .dev + .dev { border: 1px solid var(--line); border-radius: 12px; background: var(--card); } .strip-h { padding: 0 16px; } .lib .head h1 { font-size: 28px; line-height: 34px; }
+    .book .mid { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; } .book .ti { font-size: 15px; line-height: 20px; }
+    .book .under { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 6px; } .more, .book > .chips, .book > .pr { display: none; }
+    .fab { display: inline-flex; position: fixed; right: 16px; bottom: 20px; height: 52px; border-radius: 26px; padding: 0 20px; box-shadow: 0 8px 24px rgba(29,27,24,.3); z-index: 5; }
+    .scrim { align-items: flex-end; padding: 0; } .dialog { width: 100%; border-radius: 24px 24px 0 0; padding: 10px 16px 28px; gap: 16px; max-height: 92vh; overflow: auto; } .dialog h2 { font-size: 20px; }
+    .grab { display: block; align-self: center; width: 40px; height: 4px; border-radius: 2px; background: var(--edge); } .x { width: 36px; height: 36px; border-radius: 18px; }
+    .dfoot .btn { flex: 1; } .dfoot > span { width: 100%; }
+    .bookmain { padding: 0 16px; gap: 20px; } .bookpage { grid-template-columns: 1fr; row-gap: 20px; } .bookpage .left { flex-direction: row; gap: 16px; align-items: flex-end; } .bookpage .left .facts { flex: 1; }
+    .bigcover { width: 120px; height: 180px; font-size: 3px; } .bookpage h1 { font-size: 24px; line-height: 30px; }
+    .copy { grid-template-columns: 40px minmax(0, 1fr) auto; row-gap: 6px; padding: 12px 0; } .copy .pr { grid-column: 2 / 4; } .copy .act { grid-row: 1; grid-column: 3; } .copy .tile { width: 40px; height: 40px; }
+    .panel { padding: 4px 14px; } .delrow { flex-direction: column; align-items: stretch; }
+    .paircard { padding: 28px 20px; border-radius: 20px; } .code { gap: 6px; } .code input { width: 44px; height: 56px; font-size: 24px; }
+  }
+  @media (min-width: 761px) { .book .mid .under { display: none; } }
+  /* narrower screens: the hero grows with its text instead of spilling into the list, and the ledger's columns give way */
+  .htx { height: auto; min-height: 330px; row-gap: 20px; }
+  @media (min-width: 761px) and (max-width: 1100px) {
+    .book, .cols { grid-template-columns: 28px minmax(0, 1fr) auto 32px 150px !important; column-gap: 20px; }
+    .prog { grid-template-columns: minmax(0, 1fr) 64px; }
+  }
+  @media (min-width: 761px) and (max-width: 960px) {
+    .lead .hero { grid-template-columns: 200px minmax(0, 1fr); column-gap: 32px; } .margin { display: none; } .foot2 .devs { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; row-gap: 12px; }
+    .cover.md { width: 200px; height: 300px; } .htx { min-height: 300px; } .hero h2 { font-size: 40px; line-height: 44px; } .hq { font-size: 22px; line-height: 32px; }
+  }
+  @media (max-width: 760px) {
+    .htx { min-height: 0; }
+    .book .under { justify-content: stretch; } .book .under .prog { flex: 1; width: auto; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; } .book .under .prog b { min-width: 36px; text-align: right; }
+    .tbtn.scan { width: auto; padding: 0; }
+    .foot2 .devs { display: grid; grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 10px; overflow: visible; } .foot2 .dev { width: auto; min-width: 0; padding: 14px !important; }
+  }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<input type="file" id="pick" accept=".epub,application/epub+zip" multiple hidden>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="/convert.js?v=shelf"></script>
+<script>
+// One page for every Perch on the network. Each device serves the same API and issues its own token when this browser
+// types the code shown on it; the page keeps a token per device and merges their libraries.
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const fmt = b => b >= 1073741824 ? (b / 1073741824).toFixed(1) + " GB" : b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB";
+const P = {   // Lucide paths
+  bird: '<path d="M16 7h.01"/><path d="M3.4 18H12a8 8 0 0 0 8-8V7a4 4 0 0 0-7.28-2.3L2 20"/><path d="m20 7 2 .5-2 .5"/><path d="M10 18v3"/><path d="M14 17.75V21"/><path d="M7 18a6 6 0 0 0 3.84-10.61"/>',
+  shield: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
+  refresh: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+  lcd: '<rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/>',
+  epaper: '<rect width="16" height="20" x="4" y="2" rx="2" ry="2"/><line x1="12" x2="12.01" y1="18" y2="18"/>',
+  charging: '<path d="m11 7-3 5h4l-3 5"/><path d="M14.856 6H16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.935"/><path d="M22 14v-4"/><path d="M5.14 18H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2.936"/>',
+  battery: '<path d="M10 14v-4"/><path d="M22 14v-4"/><path d="M6 14v-4"/><rect x="2" y="6" width="16" height="12" rx="2"/>',
+  drive: '<path d="M10 16h.01"/><path d="M2.212 11.577a2 2 0 0 0-.212.896V18a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-5.527a2 2 0 0 0-.212-.896L18.55 5.11A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><path d="M21.946 12.013H2.054"/><path d="M6 16h.01"/>',
+  book: '<path d="M12 5v16"/><path d="M20.001 19A2 2 0 0022 17V5a2 2 0 00-1.999-2L16 3.002A5 5 0 0012 5a5 5 0 00-4-2H4a2 2 0 00-2 2v12a2 2 0 001.999 2H8a5 5 0 014 2 5 5 0 014-2z"/>',
+  wifioff: '<path d="M12 20h.01"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/><path d="M5 12.859a10 10 0 0 1 5.17-2.69"/><path d="M19 12.859a10 10 0 0 0-2.007-1.523"/><path d="M2 8.82a15 15 0 0 1 4.177-2.643"/><path d="M22 8.82a15 15 0 0 0-11.288-3.764"/><path d="m2 2 20 20"/>',
+  search: '<path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/>', plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+  upload: '<path d="M12 3v12"/><path d="m17 8-5-5-5 5"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>',
+  dots: '<circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/>', x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>', check: '<path d="M20 6 9 17l-5-5"/>',
+  alert: '<circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>',
+  send: '<path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/>',
+  left: '<path d="m15 18-6-6 6-6"/>', trash: '<path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+  notepen: '<path d="M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4"/><path d="M2 6h4"/><path d="M2 10h4"/><path d="M2 14h4"/><path d="M2 18h4"/><path d="M21.378 5.626a1 1 0 1 0-3.004-3.004l-5.01 5.012a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506z"/>',
+  highlighter: '<path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/>',
+  bookmark: '<path d="M17 3a2 2 0 0 1 2 2v15a1 1 0 0 1-1.496.868l-4.512-2.578a2 2 0 0 0-1.984 0l-4.512 2.578A1 1 0 0 1 5 20V5a2 2 0 0 1 2-2z"/>',
+  pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
+  download: '<path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/>', layers: '<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/>',
+  cloud: '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>',
+  cloudoff: '<path d="m2 2 20 20"/><path d="M5.782 5.782A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.307-.193"/><path d="M21.532 16.5A4.5 4.5 0 0 0 17.5 10h-1.79A7.008 7.008 0 0 0 10 5.07"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
+  logout: '<path d="m16 17 5-5-5-5"/><path d="M21 12H9"/><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>',
+  right: '<path d="m9 18 6-6-6-6"/>',
+  timer: '<line x1="10" x2="14" y1="2" y2="2"/><line x1="12" x2="15" y1="14" y2="11"/><circle cx="12" cy="14" r="8"/>', lock: '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+};
+const ic = (n, size = 16, col = "currentColor", sw = 2) => `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${col}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${P[n]}</svg>`;
+
+// ---- what this browser remembers: a token and the last known state of every device it has paired with
+const store = (() => { try { return JSON.parse(localStorage.getItem("perch") || "{}"); } catch (e) { return {}; } })();
+store.devs = store.devs || {}; store.pending = store.pending || [];   // pending: deletes waiting for an offline device
+const save = () => { try { localStorage.setItem("perch", JSON.stringify(store)); } catch (e) {} };
+const S = {self: null, devs: {}, query: "", add: null, pairFor: null, toastT: 0, detail: null, allCh: false, scanning: false};
+
+const base = d => d.self ? "" : "http://" + d.ip;
+const withT = (d, path) => base(d) + path + (path.includes("?") ? "&" : "?") + "t=" + encodeURIComponent(d.token || "");
+async function get(url, ms = 4000) {
+  const c = new AbortController(), t = setTimeout(() => c.abort(), ms);
+  try { const r = await fetch(url, {signal: c.signal}); if (!r.ok) { const e = new Error(await r.text() || r.status); e.status = r.status; throw e; } return r; } finally { clearTimeout(t); }
+}
+// ---- served from the sync Worker instead of a device: the home key signs in, the Worker's shelf stands in for "this
+// device", and the other devices are known only by the reports they leave there.
+const C = {on: false, key: store.key || "", pos: {}, shelf: {}, owner: null, at: 0};
+async function cw(path, opt = {}) {
+  const r = await fetch(path, {...opt, headers: {authorization: "Bearer " + C.key, ...(opt.headers || {})}});
+  if (!r.ok) { let m = ""; try { m = (await r.json()).error; } catch (e) {} const e = new Error(m || "sync service: " + r.status); e.status = r.status; throw e; } return r;
+}
+const nice = f => f.replace(/\.txt$/, "").replace(/[-_]+/g, " ").replace(/^./, c => c.toUpperCase());
+const texts = {};   // a shelf book's chapter titles, read off its text once per upload
+async function cloudApi(path, method) {   // the device API, answered from the Worker
+  const u = new URL(path, location.origin), f = u.searchParams.get("file"), as = v => ({json: async () => v});
+  if (u.pathname === "/api/cover") return cw("/v1/shelf/" + f.replace(/\.txt$/, ".cov"));
+  if (u.pathname === "/api/delete") return cw("/v1/shelf/" + f, {method: "DELETE"});
+  if (u.pathname === "/api/sync") return as({url: location.origin, key: C.key, on: true, err: ""});
+  if (u.pathname === "/api/book") {
+    const m = C.shelf[f] || {}, k = f + "@" + m.t, pos = C.pos[f];
+    if (!texts[k]) texts[k] = [...(await (await cw("/v1/shelf/" + f)).text()).matchAll(/\x01([^\n]*)\n/g)].map(x => x[1].slice(0, 90));
+    return as({file: f, title: m.title || nice(f), author: m.author || "", size: m.size, added: m.t, pct: pos ? pos.pct : -1, ch: pos ? pos.ch : -1, nch: texts[k].length, chapters: texts[k]});
+  }
+  return as({});
+}
+const dget = (d, path, ms) => d.cloud ? cloudApi(path) : get(withT(d, path), ms);
+async function refreshCloud() {
+  let sh, pos, dv;
+  try { [sh, pos, dv] = await Promise.all(["/v1/shelf", "/v1/pos", "/v1/dev"].map(async p => (await cw(p)).json())); }
+  catch (e) { if (e.status === 401) { S.self.paired = false; S.pairFor = S.self; } else toast("Could not reach the sync service"); return render(); }
+  C.pos = pos; C.shelf = {}; C.owner = sh.owner; C.at = Date.now(); let used = 0;
+  for (const it of sh.items) if (!it.del) { C.shelf[it.f] = it; used += it.size; }
+  const book = (f, pct) => { const m = C.shelf[f] || {}; return {file: f, title: m.title || nice(f), author: m.author || "", size: m.size || 0, pct, cover: !!C.shelf[f.replace(/\.txt$/, ".cov")]}; };
+  const mine = Object.keys(C.shelf).filter(f => f.endsWith(".txt"));
+  Object.assign(S.self, {online: true, paired: true, seen: Date.now(), books: mine.map(f => book(f, pos[f] ? pos[f].pct : -1)), info: {sync: true, books: mine.length, battery: {present: false}, storage: {used}}});
+  const devs = {[S.self.id]: S.self};
+  for (const r of dv.items) devs[r.id] = {id: r.id, name: r.name, kind: r.kind, type: r.type, report: true, online: false, paired: true, self: false, seen: r.t * 1000, host: "",
+    info: {books: r.books.length, battery: r.bat == null ? {present: false} : {present: true, pct: r.bat, charging: !!r.charging}, storage: {free: r.free}}, books: r.books.map(b => ({...book(b.f, b.pct), cover: false}))};
+  S.devs = devs; S.pairFor = null; render();
+}
+const post = (d, path) => d.cloud ? cloudApi(path, "POST") : fetch(withT(d, path), {method: "POST"}).then(async r => { if (!r.ok) { const e = new Error(await r.text() || r.status); e.status = r.status; throw e; } return r; });
+function remember(d) { store.devs[d.id] = {id: d.id, name: d.name, kind: d.kind, type: d.type, host: d.host, ip: d.ip, token: d.token, info: d.info, books: d.books, seen: d.seen}; save(); }
+const short = d => d.cloud ? "Shelf" : d.name.replace(/^perch\s+/i, "") || d.name;   // "Perch Sticky" is "Sticky" where every name starts the same
+const online = () => Object.values(S.devs).filter(d => d.online);
+const usable = () => online().filter(d => d.paired);
+
+// ---- loading
+async function probe(d) {   // refresh one device: info, then its books if this browser is paired with it
+  try {
+    const info = await (await dget(d, "/api/info", d.self ? 6000 : 3000)).json();
+    Object.assign(d, {id: info.id, name: info.name, kind: info.kind, type: info.type, host: info.host, ip: info.ip || d.ip, info, online: true, paired: info.paired, seen: Date.now()});
+    if (d.paired) { try { d.books = (await (await dget(d, "/api/books", 8000)).json()).books.filter(b => b.file); } catch (e) {} }
+    else d.books = d.books || [];
+  } catch (e) { d.online = false; d.paired = !!d.token; }
+  return d;
+}
+async function flushPending() {   // deletes that were asked for while a device was away
+  for (const p of store.pending.slice()) { const d = S.devs[p.id]; if (d && d.online && d.paired) { try { await post(d, "/api/delete?file=" + encodeURIComponent(p.file)); } catch (e) {} store.pending = store.pending.filter(q => q !== p); } }
+  save();
+}
+async function refresh(scan) {
+  if (C.on) return refreshCloud();
+  await probe(S.self);
+  if (!S.self.paired) { S.pairFor = S.self; return render(); }
+  remember(S.self);
+  let peers = [];
+  try { const j = await (await dget(S.self, "/api/devices" + (scan ? "?scan=1" : ""))).json(); peers = j.peers; S.scanning = j.scanning; } catch (e) {}
+  const want = {};   // by ip: found now, or remembered from before
+  for (const p of peers) want[p.ip] = {ip: p.ip, host: p.host};
+  for (const r of Object.values(store.devs)) if (r.id !== S.self.id && !want[r.ip]) want[r.ip] = r;
+  const devs = {[S.self.id]: S.self};
+  await Promise.all(Object.values(want).map(async w => {
+    const old = Object.values(store.devs).find(r => r.ip === w.ip) || {};
+    const d = await probe({...old, ...w, token: old.token, self: false});
+    if (d.id && d.id !== S.self.id) { devs[d.id] = d; if (d.token || old.id) remember(d); }
+  }));
+  S.devs = devs; await flushPending(); render();
+  if (S.scanning) setTimeout(() => refresh(false), 3500);   // the device's network scan takes a few seconds
+}
+async function boot() {
+  try { C.on = (await (await get("/v1/hello", 4000)).json()).perch === "cloud"; } catch (e) {}   // only the Worker answers this
+  if (C.on) {
+    S.self = {self: true, cloud: true, id: "shelf", name: "Cloud shelf", kind: "Sync service", type: "cloud", host: location.host, ip: location.host, books: []};
+    if (!C.key) { S.pairFor = S.self; return render(); }
+    return refreshCloud();
+  }
+  S.self = {self: true, ip: location.hostname};
+  try {
+    const info = await (await get("/api/info", 6000)).json();
+    S.self.token = (store.devs[info.id] || {}).token || "";
+  } catch (e) { $("#app").innerHTML = `<div class="pairwrap"><div class="paircard"><h1>Perch is not answering</h1><p class="dim">Check that the device is awake and on this network, then reload.</p></div></div>`; return; }
+  S.devs = {}; await refresh(true);
+}
+
+let hyphReady = false;   // hyphenation patterns: book covers and the converter both use them
+fetch("/hyph-en-us.txt").then(r => r.text()).then(t => { BookConvert.setHyphenationPatterns(t); hyphReady = true; if (S.self && S.self.paired && !S.pairFor && !S.add) render(); }).catch(() => {});
+// ---- covers: the board's RGB565 sidecar as a data URL, cached per device and file
+const covers = {};
+async function coverUrl(d, file) {
+  const k = d.id + "/" + file; if (k in covers) return covers[k];
+  try {
+    const v = new DataView(await (await dget(d, "/api/cover?file=" + encodeURIComponent(file), 8000)).arrayBuffer());
+    if (v.getUint8(0) !== 0x50 || v.getUint8(1) !== 0x43) throw 0;
+    const w = v.getUint8(2), h = v.getUint8(3), c = document.createElement("canvas"); c.width = w; c.height = h;
+    const g = c.getContext("2d"), im = g.createImageData(w, h), px = im.data;
+    for (let i = 0, o = 4; i < w * h; i++, o += 2) { const p = v.getUint16(o, true); px[i * 4] = (p >> 8) & 0xF8; px[i * 4 + 1] = (p >> 3) & 0xFC; px[i * 4 + 2] = (p << 3) & 0xF8; px[i * 4 + 3] = p === 0xF81F ? 0 : 255; }
+    g.putImageData(im, 0, 0); return covers[k] = c.toDataURL();
+  } catch (e) { return covers[k] = null; }
+}
+const TINTS = ["#6b3a35", "#3c5446", "#3a4a63", "#8c7449", "#57405a", "#4b5a5e"];   // related cloths: oxblood, bottle, navy, buckram, plum, slate
+const tint = t => { let h = 0; for (const c of t) h = (h * 31 + c.charCodeAt(0)) >>> 0; return TINTS[h % TINTS.length]; };
+const initials = t => (t.match(/\b[A-Za-z0-9]/g) || ["?"]).filter((c, i, a) => true).slice(0, 2).join("").toUpperCase();
+// a typographic cover for books without one: the title in the serif, as large as its longest word allows, and the author's surname (sizes are fortieths of the cover's width)
+const coverK = t => Math.min(7, 30 / (Math.max(...t.split(/\s+/).map(w => w.length), 5) * .68));
+const coverTile = (b, cls = "") => `<div class="cover ${cls} v${TINTS.indexOf(b.tint || tint(b.title)) % 4}" style="background:${b.tint || tint(b.title)};--k:${coverK(b.title).toFixed(2)}" data-cover="${esc(b.file)}" aria-hidden="true"><span class="ct">${esc(b.title)}</span><span class="ca">${esc((b.author || "").split(" ").slice(-1)[0])}</span><span class="orn" aria-hidden="true">❧</span></div>`;
+function loadCovers() {
+  document.querySelectorAll("[data-cover]").forEach(async el => {
+    const b = library().find(x => x.file === el.dataset.cover); if (!b) return;
+    const src = b.on.find(o => o.d.online && o.d.paired && o.cover); if (!src) return;
+    const url = await coverUrl(src.d, b.file); if (url && el.isConnected) el.insertAdjacentHTML("beforeend", `<img alt="" src="${url}">`);
+  });
+}
+
+// ---- the merged library: one entry per book, with every device that holds it
+function library() {
+  const m = {};
+  for (const d of Object.values(S.devs)) for (const b of d.books || []) {
+    const e = m[b.file] = m[b.file] || {file: b.file, title: b.title, author: b.author, size: b.size, on: []};
+    e.on.push({d, pct: b.pct, cover: b.cover});
+  }
+  const list = Object.values(m); for (const e of list) e.pct = Math.max(...e.on.map(o => o.pct));
+  list.sort((a, b) => a.title.localeCompare(b.title)); list.forEach((e, i) => e.tint = TINTS[i % TINTS.length]);   // neighbours never share a cloth
+  return list;
+}
+const progress = pct => pct < 0 ? `<span class="prog"><span class="new">New</span></span>` : pct >= 100 ? `<span class="prog"><span></span><b class="fin">Finished</b></span>`
+  : `<span class="prog"><span class="hl"><i style="width:${pct}%"></i></span><b>${pct ? pct + "%" : "–"}</b></span>`;
+const ahead = b => { const o = b.on.filter(x => x.pct >= 0).sort((x, y) => y.pct - x.pct)[0]; return o ? "on " + short(o.d) : ""; };
+const devIc = d => d.type === "epaper" ? "epaper" : d.type === "cloud" ? "cloud" : "lcd";
+const chip = o => `<span class="chip${o.d.online ? "" : " off"}" title="${esc(o.d.name)}${o.d.online ? "" : o.d.report ? " (when it last synced)" : " (offline)"}">${ic(devIc(o.d), 12, o.d.online ? "#1d1b18" : "#6b665e")}${esc(short(o.d))}</span>`;
+const devOrder = () => Object.values(S.devs).sort((a, b) => (b.self - a.self) || (b.online - a.online) || a.name.localeCompare(b.name));
+
+// ---- views
+function header(tab) {
+  const n = N.items ? allNotes().length : 0, cnt = n ? `<span class="cnt">${n}</span>` : "";
+  const tabs = tab ? `<nav class="tabs"><a href="#/" class="${tab === "lib" ? "on" : ""}">Library</a><a href="#/notes" class="${tab === "notes" ? "on" : ""}">Notes${cnt}</a></nav>` : "";
+  const mtabs = tab ? `<nav class="mtabs"><a href="#/" class="${tab === "lib" ? "on" : ""}">Library</a><a href="#/notes" class="${tab === "notes" ? "on" : ""}">Notes${cnt}</a></nav>` : "";
+  const sync = (S.self.info || {}).sync, host = esc(S.self.host || location.host);
+  return `<header class="top"><div class="in"><a class="brand" href="#/">${ic("bird", 22, "#1d1b18", 2.25)}<b>Perch</b></a>${tabs}
+    <div class="acct${S.menu ? " open" : ""}"><button data-act="menu" aria-haspopup="true" aria-expanded="${!!S.menu}"><span class="dot" title="Connected to ${host}"></span><b>${C.on ? "Signed in" : usable().length + (usable().length === 1 ? " Perch" : " Perches") + " paired"}</b>${ic("down", 14)}</button>
+      ${S.menu ? `<div class="menu" role="menu"><div class="mh"><b>${C.on ? "Signed in to" : "Paired with"} ${host}</b>${C.on ? "Books you add here wait on the shelf for each Perch to collect." : sync ? "Positions and notes sync through your cloud service." : "Positions stay on each device."}</div>
+        <button data-act="sync" role="menuitem">${ic(sync ? "cloud" : "cloudoff", 16)}${C.on ? "Address and home key" : sync ? "Cloud sync settings" : "Set up cloud sync"}</button>
+        <button data-act="forget" role="menuitem" class="danger">${ic("logout", 16, "#b42318")}${C.on ? "Sign out" : "Forget this browser"}</button></div>` : ""}</div>
+    <button class="pairpill" data-act="forget" title="${C.on ? "Sign out" : "Forget this browser"}">${ic("shield", 14, "#2f7d4a")}${C.on ? "Signed in" : "Paired"}</button></div></header>${mtabs}`;
+}
+const batGlyph = b => { const p = Math.max(0, Math.min(100, b.pct || 0)), low = p < 25 && !b.charging;   // a battery drawn at its level
+  return `<svg aria-hidden="true" width="22" height="12" viewBox="0 0 22 12"><rect x=".75" y=".75" width="18" height="10.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="20" y="4" width="1.5" height="4" rx=".75" fill="currentColor"/><rect x="2.75" y="2.75" width="${(14 * p / 100).toFixed(1)}" height="6.5" rx="1" fill="${low ? "#b7791f" : "currentColor"}"/></svg>`; };
+function devCard(d) {
+  const i = d.info || {}, bat = i.battery || {}, st = i.storage || {}, on = d.online;
+  const batTxt = bat.present === false ? "Mains" : (bat.pct != null ? bat.pct + "%" : "–");
+  const nb = d.paired && d.online && d.books ? d.books.length : i.books != null ? i.books : (d.books || []).length;
+  const seen = d.seen ? new Date(d.seen).toLocaleString([], {weekday: "short", hour: "numeric", minute: "2-digit"}) : "";
+  const act = d.self ? `<span class="tag">Serving this page</span>` : d.report ? `<span class="tag">Via the shelf</span>` : !on ? `<span class="tag">Offline</span>` : d.paired ? `<a class="tag go" href="http://${esc(d.ip)}/" target="_blank" rel="noopener">Open ↗</a>` : `<a class="tag go" href="#" data-act="pair" data-id="${esc(d.id)}">Pair</a>`;
+  const line = `${d.cloud ? "" : `<span>${batGlyph(bat)}<b>${esc(batTxt)}</b></span>`}<span>${(d.cloud ? [fmt(st.used || 0) + " used", nb + (nb === 1 ? " book" : " books")] : d.report ? [st.free != null ? fmt(st.free) + " free" : "", nb + (nb === 1 ? " book" : " books"), "synced " + seen] : on ? [bat.charging ? "charging" : "", st.free != null ? fmt(st.free) + " free" : "", nb + (nb === 1 ? " book" : " books")] : ["seen " + seen]).filter(Boolean).join(" · ")}</span>`;
+  return `<article class="dev${on ? "" : " away"}" title="${esc((i.kind || d.kind || "") + " · " + (d.host || d.ip || ""))}"><div class="row toprow" style="gap:10px"><span class="tile">${ic(devIc(d), 18, on ? "#1d1b18" : "#a19b90", 1.75)}</span>
+    <div class="grow full"><div class="name"><span class="ell">${esc(d.name)}</span><span class="dot${on ? "" : " off"}"></span></div></div>${act}</div>
+    <div class="mini"><div class="name ell">${esc(d.name)}</div><div class="s13 dim ell">${d.cloud ? fmt(st.used || 0) + " used" : d.report ? "Synced " + esc(seen) : on ? esc(batTxt) + " · " + (st.free != null ? fmt(st.free) + " free" : "") : "Offline"}</div></div>
+    <div class="stats full">${line}</div></article>`;
+}
+function libraryView() {
+  const devs = devOrder();
+  const all = library(), q = S.query.trim().toLowerCase(), list = q ? all.filter(b => (b.title + " " + b.author).toLowerCase().includes(q)) : all;
+  const per = {}; for (const x of N.items ? allNotes() : []) per[x.book] = (per[x.book] || 0) + 1;
+  const hero = all.filter(b => b.pct > 0 && b.pct < 100).sort((a, b) => b.pct - a.pct)[0]; if (hero) loadHero(hero);
+  const quote = hero && N.items ? notesFor(hero.file).find(x => x.k === "h" && x.q) : null;   // the newest highlight in the lead book
+  const margin = hero && N.items ? notesFor(hero.file).filter(x => (!quote || x.id !== quote.id) && x.q).slice(0, 2) : [];
+  const where = b => devs.map(d => !b.on.some(o => o.d === d) ? "<span></span>" : d.online ? `<span>${esc(short(d))}</span>` : `<span class="off" title="${esc(d.name)} is offline">${esc(short(d))}</span>`).join(""), grid = "";
+  const rows = list.map(b => `<a class="book" href="#/book/${encodeURIComponent(b.file)}">${coverTile(b, "mini")}
+      <div class="mid"><div class="ti ell">${hero && b.file === hero.file ? `<i class="nowdot" title="Reading now"></i>` : ""}${esc(b.title)}</div><div class="au ell">${esc(b.author || "")}</div>
+        <div class="under"><span class="chips">${b.on.slice(0, 2).map(chip).join("")}${b.on.length > 2 ? `<span class="chip">+${b.on.length - 2}</span>` : ""}</span>${progress(b.pct)}</div></div>
+      <span class="dvs" style="grid-template-columns:repeat(${devs.length},64px)">${where(b)}</span><span class="nc">${per[b.file] || ""}</span><div class="pr">${progress(b.pct)}</div></a>`).join("");
+  const ago = N.at ? Math.round((Date.now() - N.at) / 60000) : -1, hd = heroDev(hero || {on: []});
+  const sec = (label, meta, right = "") => `<div class="sh"><h2 class="st">${label}</h2>${meta ? `<span class="cnum2">${meta}</span>` : ""}<span class="grow"></span>${right}</div>`;
+  return header("lib") + `<main>
+    ${hero && !q ? `<section class="lead"><div class="hero">${coverTile(hero, "md")}<div class="htx">
+        <div><div class="hk">${hd ? "Reading on " + esc(hd.name) : "Reading"}</div><h2>${esc(hero.title)}</h2><div class="hau">${esc(hero.author || "")}</div></div>
+        ${quote ? `<blockquote class="hq"><span class="qm">“</span>${esc(quote.q.length > 220 ? quote.q.slice(0, 219) + "…" : quote.q)}”<cite>Highlighted ${esc(day(quote.t))}${chLabel(hero.file, quote.ch) ? " · " + esc(chLabel(hero.file, quote.ch)) : ""}</cite></blockquote>` : ""}
+        <div class="hfoot">${ruler(hero)}
+          <div class="row" style="gap:24px"><a class="btn pri" href="#/book/${encodeURIComponent(hero.file)}">Open book</a>${per[hero.file] ? `<a class="ulink" href="#/notes/${encodeURIComponent(hero.file)}">All ${per[hero.file]} highlights and notes</a>` : ""}</div></div></div>
+        ${margin.length ? `<aside class="margin"><div class="cap">In the margin</div>${margin.map(x => `<a class="mnote" href="#/notes/${encodeURIComponent(hero.file)}"><span>${esc((x.q || "").length > 90 ? x.q.slice(0, 89) + "…" : x.q || "")}</span><em>${esc([KIND[kindOf(x)], chLabel(hero.file, x.ch), day(x.t)].filter(Boolean).join(" · "))}</em></a>`).join("")}</aside>` : ""}</div></section>` : ""}
+    <section class="lib">${sec("All books", String(all.length), `<label class="search">${ic("search", 15)}<input id="q" type="search" placeholder="Search" value="${esc(S.query)}" aria-label="Search title or author"></label><button class="tbtn addbtn" data-act="add">${ic("plus", 15, "#fff")}Add books</button>`)}
+      <div class="drop">${ic("upload", 28, "#2b5d4c")}<b>Drop to add</b><span>${C.on ? "EPUBs are converted here in your browser, then wait on your shelf for each Perch." : "EPUBs are converted here in your browser; only the text goes to your devices."}</span></div>
+      <div class="list"><div class="cols"><span></span><span>Title</span><span>On ${C.on ? "" : `<span class="lg">○ offline</span>`}</span><span class="nc">Notes</span><span class="ph">Progress</span></div>
+        ${rows || `<div class="empty">${all.length ? "No book matches that search" : "No books yet. Add an EPUB, or drop one anywhere on this page."}</div>`}</div></section>
+    <section class="foot2">${sec("Devices", "", `<span class="meta">${C.on ? (devs.length - 1) + (devs.length === 2 ? " Perch" : " Perches") + " reporting" : online().length + " of " + devs.length + " online"}${ago >= 0 ? " · notes synced " + (ago < 1 ? "just now" : ago + " min ago") : ""}</span><button class="tbtn scan" data-act="scan" ${S.scanning ? "disabled" : ""}>${S.scanning ? "Scanning…" : C.on ? "Refresh" : "Scan again"}</button>`)}
+      <div class="devs">${devs.map(devCard).join("")}</div></section>
+  </main><button class="btn lg pri fab" data-act="add">${ic("plus", 18, "#fff")}Add books</button>`;
+}
+function bookView(file) {
+  const b = library().find(x => x.file === file);
+  if (!b) return header() + `<main class="bookmain"><a class="back" href="#/">${ic("left", 18, "#6b665e")}Library</a><div class="empty">That book is not on any of your devices.</div></main>`;
+  const det = S.detail && S.detail.file === file ? S.detail : null, by = det ? det.by : {};
+  const chs = det ? det.chapters : [], now = det ? det.ch : -1;
+  const numbered = chs.filter(t => /^(chapter|part)\b|^\d/i.test(t)).length > chs.length / 2;   // titles that count themselves need no number column
+  let from = 0, to = chs.length;
+  if (!S.allCh && chs.length > 5) { from = Math.max(0, Math.min(chs.length - 5, (now < 0 ? 0 : now) - 2)); to = from + 5; }
+  const chRows = chs.slice(from, to).map((t, k) => { const i = from + k; return `<div class="chap${i === now ? " now" : ""}">${numbered ? "" : `<span class="n">${i + 1}</span>`}<span class="grow ell">${esc(t)}</span><span class="s13 dim">${i === now ? "Reading now" : now >= 0 && i < now ? "Read" : ""}</span></div>`; }).join("");
+  const copies = b.on.map(o => {
+    const d = o.d, c = by[d.id], where = c && c.ch >= 0 && chs[c.ch] ? " · " + chs[c.ch] : "";
+    const pr = !d.online ? `<span class="s13 dim">${o.pct < 0 ? "Not opened" : o.pct + "%"} when last ${d.report ? "synced" : "seen"}</span>` : o.pct < 0 ? `<span class="new">NEW</span>` : `<span class="row" style="gap:10px;min-width:0"><span class="bar"><i style="width:${o.pct}%"></i></span><span class="s13 ell"><b class="b">${o.pct}%</b><span class="dim">${esc(where)}</span></span></span>`;
+    return `<div class="copy"><span class="tile">${ic(devIc(d), 22, d.online ? "#1d1b18" : "#6b665e", 1.75)}</span>
+      <div style="min-width:0"><div class="b ell" style="line-height:20px;${d.online ? "" : "color:var(--dim)"}">${esc(d.name)}</div><div class="s13 dim ell">${esc(d.kind || "")}${d.cloud || d.report ? "" : d.online ? " · online" : " · offline"}</div></div>
+      <div class="pr">${pr}</div><div class="act row" style="justify-content:flex-end"><button class="btn" data-act="remove" data-id="${esc(d.id)}" data-file="${esc(file)}" ${d.online && d.paired ? "" : "disabled"}>${d.report ? "Via the shelf" : d.online ? (d.paired ? "Remove" : "Not paired") : "Offline"}</button></div></div>`;
+  }).join("");
+  const away = b.on.filter(o => !o.d.online).map(o => o.d.name);
+  const added = det && det.added > 1e9 ? new Date(det.added * 1000).toLocaleDateString([], {day: "numeric", month: "short", year: "numeric"}) : "–";
+  return header("lib") + `<main class="bookmain" style="padding-top:24px;gap:24px"><a class="back" href="#/">${ic("left", 18, "#6b665e")}Library</a>
+    <div class="bookpage"><div class="left">${coverTile(b, "bigcover")}
+        <div class="facts grow"><div><span class="cap">Size</span><b>${fmt(b.size)}</b></div><div><span class="cap">Chapters</span><b>${det ? det.nch : "–"}</b></div><div><span class="cap">Added</span><b>${added}</b></div><div><span class="cap">Format</span><b>Perch text</b></div></div></div>
+      <div style="display:flex;flex-direction:column;gap:28px;min-width:0"><div style="display:flex;flex-direction:column;gap:6px"><h1>${esc(b.title)}</h1><div class="dim" style="font-size:17px;line-height:24px">${esc(b.author)}</div></div>
+        <section class="sub" style="gap:12px"><div class="row" style="justify-content:space-between;align-items:baseline"><h2>${C.on ? "Where it is" : "On your devices"}</h2><span class="s13 dim">${b.on.length} ${b.on.length === 1 ? "copy" : "copies"}</span></div><div class="panel">${copies}</div></section>
+        ${bookNotes(file)}
+        <div class="row delrow" style="justify-content:space-between;gap:16px;padding-top:4px"><span class="s13 dim">${C.on ? "Deleting takes the book off the shelf. Each Perch removes its copy the next time it syncs." : "Deleting removes the book from every online device now" + (away.length ? ", and from " + esc(away.join(" and ")) + " the next time it comes online" : "") + "."}</span>
+          <button class="btn lg danger" data-act="delall" data-file="${esc(file)}">${ic("trash", 16, "#b42318")}Delete from all devices</button></div>
+      </div></div></main>`;
+}
+// the lead book: where its furthest reader is, and that chapter's title, asked of that device once
+const heroDev = b => (b.on.filter(o => o.pct >= 0).sort((x, y) => y.pct - x.pct)[0] || b.on[0] || {}).d;
+function ruler(b) {   // one tick a chapter, read ones in ink, the current one marked; a plain bar until the chapters are known
+  const h = S.hero, n = h && h.file === b.file ? h.chapters.length : 0;
+  if (!n) return `<div class="hp"><span class="bar"><i style="width:${b.pct}%"></i></span><b>${b.pct}%</b></div>`;
+  const marks = new Set(notesFor(b.file).map(x => x.ch));
+  return `<div class="ruler" aria-label="${b.pct}% read, chapter ${h.ch + 1} of ${n}"><div class="ticks">${Array.from({length: n}, (_, i) => `<i class="${i < h.ch ? "r" : i === h.ch ? "c" : ""}${(i + 1) % 10 ? "" : " ten"}${marks.has(i) ? " m" : ""}" ${i === h.ch ? `style="--at:${(i + .5) / n * 100}%"` : ""}>${(i + 1) % 10 || Math.abs(i - h.ch) < Math.max(5, n * .13) ? "" : `<em>${i + 1}</em>`}${i === h.ch ? `<span class="here">▲ Ch ${h.ch + 1} · ${b.pct}%</span>` : ""}</i>`).join("")}</div></div>`;
+}
+function heroCh(b, of) { const h = S.hero; if (!h || h.file !== b.file || h.ch < 0) return ""; const t = h.chapters[h.ch] || "", n = h.chapters.length; return (/^(chapter|part|book)\b/i.test(t) ? t : t ? "Chapter " + (h.ch + 1) : "") + (of && t ? " of " + n : ""); }
+async function loadHero(b) {
+  if (S.heroFor === b.file) return; S.heroFor = b.file; const d = heroDev(b); if (!d || !d.online || !d.paired) return;
+  try { const j = await (await dget(d, "/api/book?file=" + encodeURIComponent(b.file), 15000)).json(); S.hero = {file: b.file, ch: j.ch, chapters: j.chapters}; render(); } catch (e) {}
+}
+async function loadDetail(file) {   // chapters from the first device that answers, and where each device's reader is
+  const b = library().find(x => x.file === file); if (!b) return;
+  const det = {file, chapters: [], nch: 0, ch: -1, added: 0, by: {}}; let best = -2;
+  await Promise.all(b.on.filter(o => o.d.online && o.d.paired).map(async o => {
+    try { const j = await (await dget(o.d, "/api/book?file=" + encodeURIComponent(file), 15000)).json(); det.by[o.d.id] = j; N.chs[file] = N.chs[file] || j.chapters; if (!det.chapters.length) { det.chapters = j.chapters; det.nch = j.nch; det.added = j.added; } if (j.pct > best) { best = j.pct; det.ch = j.ch; } } catch (e) {}
+  }));
+  if (location.hash === "#/book/" + encodeURIComponent(file)) { S.detail = det; render(); }
+}
+function pairView() {
+  const d = S.pairFor, peer = !d.self, i = d.info || {};
+  return `<div class="pairwrap"><div class="row" style="gap:12px"><span class="logo" style="width:40px;height:40px;border-radius:11px">${ic("bird", 23, "#fff")}</span><span style="font-size:22px;font-weight:700">Perch</span></div>
+    <form class="paircard" id="pairform" autocomplete="off"><div style="display:flex;flex-direction:column;gap:8px;text-align:center"><h1>Pair this browser</h1>
+      <p class="dim">Enter the code shown on your Perch. On the device, open <b class="b" style="color:var(--text)">Settings, then Portal</b>.</p></div>
+      <div class="devchip"><span class="tile" style="width:36px;height:36px;border-radius:10px;background:none">${ic(devIc(d), 18, "#1d1b18", 1.75)}</span>
+        <span class="grow"><span class="b ell" style="display:block;line-height:20px">${esc(d.name || "Perch")}</span><span class="s13 dim ell" style="display:block">${esc((d.host || "") + " · " + (d.ip || ""))}</span></span><span class="pill on"><i></i>Online</span></div>
+      <div class="code" role="group" aria-label="Pairing code">${[0, 1, 2].map(k => `<input inputmode="numeric" aria-label="Digit ${k + 1}">`).join("")}<i></i>${[3, 4, 5].map(k => `<input inputmode="numeric" aria-label="Digit ${k + 1}">`).join("")}</div>
+      <div class="row s13 dim" id="left" style="justify-content:center;gap:6px;margin-top:-8px">${ic("timer", 14, "#6b665e")}<span>${i.pairing ? "A new code appears in 0:" + String(i.left).padStart(2, "0") : "Open Settings, then Portal on the device to see the code"}</span></div>
+      <label class="keep"><input type="checkbox" id="keep" checked><span class="box on">${ic("check", 14, "#fff", 3)}</span><span>Keep this browser paired for 30 days</span></label>
+      <div class="msg" id="pairmsg"></div>
+      <button class="btn pri wide" type="submit">Pair</button>${peer ? `<button class="btn wide" type="button" data-act="pairback">Not now</button>` : ""}</form>
+    <div class="row s13 dim" style="gap:8px;text-align:center">${ic("lock", 14, "#6b665e")}No account needed. The code and your books stay on your own network.</div></div>`;
+}
+function keyView() {   // hosted: the home key is the sign-in
+  return `<div class="pairwrap"><div class="row" style="gap:12px"><span class="logo" style="width:40px;height:40px;border-radius:11px">${ic("bird", 23, "#fff")}</span><span style="font-size:22px;font-weight:700">Perch</span></div>
+    <form class="paircard" id="keyform" autocomplete="off"><div style="display:flex;flex-direction:column;gap:8px;text-align:center"><h1>Open your shelf</h1>
+      <p class="dim">Enter your home key: the one your Perches use for cloud sync. A device's own portal shows it under <b class="b" style="color:var(--text)">Cloud sync settings</b>.</p></div>
+      <label class="field"><span class="cap">Home key</span><input id="hkey" type="password" autocomplete="off" spellcheck="false" placeholder="a long random key" aria-label="Home key"></label>
+      <label class="keep"><input type="checkbox" id="keep" checked><span class="box on">${ic("check", 14, "#fff", 3)}</span><span>Remember the key in this browser</span></label>
+      <div class="msg" id="pairmsg"></div>
+      <button class="btn pri wide" type="submit">Open</button><button class="btn wide" type="button" id="newkey">I have no key yet</button></form>
+    <div class="row s13 dim" style="gap:8px;text-align:center">${ic("lock", 14, "#6b665e")}No account needed. The key is the only way in, so keep it private.</div></div>`;
+}
+function wireKey() {
+  const inp = $("#hkey"), msg = $("#pairmsg"); inp.focus();
+  $("#keep").onchange = e => e.target.nextElementSibling.classList.toggle("on", e.target.checked);
+  $("#newkey").onclick = () => { const a = new Uint8Array(24); crypto.getRandomValues(a); inp.type = "text"; inp.value = [...a].map(b => b.toString(16).padStart(2, "0")).join(""); msg.textContent = "A new key. Copy it somewhere safe: every Perch needs it, and it cannot be recovered."; };
+  $("#keyform").onsubmit = async e => {
+    e.preventDefault(); const key = inp.value.trim();
+    if (key.length < 24 || key.length > 128) { msg.textContent = "A home key is 24 to 128 characters"; return; }
+    C.key = key;
+    try { const j = await (await cw("/v1/shelf")).json(); if (j.owner === false && !confirm("This shelf belongs to a different home key, so books cannot be added with this one. Open it anyway?")) { C.key = ""; return; } }
+    catch (err) { C.key = ""; msg.textContent = err.status === 401 ? "The service did not accept that key" : "Could not reach the sync service"; return; }
+    if ($("#keep").checked) { store.key = key; save(); }
+    S.self.paired = true; S.pairFor = null; await refreshCloud(); loadNotes(true);
+  };
+}
+function addDialog() {
+  const a = S.add, devs = Object.values(S.devs).sort((x, y) => (y.self - x.self) || x.name.localeCompare(y.name));
+  const n = {ready: 0, conv: 0, skip: 0}; for (const f of a.items) { if (f.status === "ready" || f.status === "sending" || f.status === "sent") n.ready++; else if (f.status === "converting" || f.status === "queued") n.conv++; else n.skip++; }
+  const files = a.items.map((f, k) => {
+    const ok = f.status === "ready" || f.status === "sent", err = f.status === "error";
+    const st = f.status === "converting" || f.status === "queued" ? `<span class="thin busy"><i></i></span><span>${f.status === "queued" ? "Waiting" : "Converting…"}</span>` : f.status === "sending" ? `<span class="thin"><i style="width:${f.pct | 0}%"></i></span><span>${esc(f.msg)}</span>` : esc(f.msg);
+    return `<div class="file${err ? " err" : ""}"><span class="fic${ok ? " ok" : err ? " err" : ""}">${ic(ok ? "check" : err ? "alert" : "book", 18, ok ? "#2f7d4a" : err ? "#b42318" : "#2b5d4c")}</span>
+      <span class="grow"><span class="b ell" style="display:block;line-height:20px">${esc(f.title || f.name)}</span><span class="st">${st}</span></span>
+      <button class="rm" aria-label="Remove" data-act="rmfile" data-k="${k}" ${a.sending ? "disabled" : ""}>${ic("x", 16, "#6b665e")}</button></div>`;
+  }).join("");
+  const targets = devs.map(d => {
+    const can = d.online && d.paired, sel = can && a.targets.has(d.id), st = (d.info || {}).storage || {};
+    return `<label class="target${sel ? " sel" : ""}${can ? "" : " dis"}"><input type="checkbox" data-target="${esc(d.id)}" ${sel ? "checked" : ""} ${can && !a.sending ? "" : "disabled"}><span class="box">${sel ? ic("check", 14, "#fff", 3) : ""}</span>
+      <span class="grow"><span class="b" style="display:block;line-height:20px">${esc(d.name)}</span><span class="s13 dim ell" style="display:block">${d.cloud ? "Every Perch collects them the next time it syncs" : d.report ? "Collects them from the shelf" : !d.online ? "Offline. It will not receive these now" : !d.paired ? "Not paired with this browser" : fmt(st.free || 0) + " free"}</span></span>${ic(devIc(d), 18, can ? "#1d1b18" : "#6b665e", 1.75)}</label>`;
+  }).join("");
+  const count = [...a.targets].filter(id => S.devs[id] && S.devs[id].online && S.devs[id].paired).length;
+  const sum = [n.ready && n.ready + " ready", n.conv && n.conv + " converting", n.skip && n.skip + " skipped"].filter(Boolean).join(" · ") || "Choose EPUB files to add";
+  return `<div class="scrim" data-act="closeadd"><div class="dialog" role="dialog" aria-label="Add books"><span class="grab"></span>
+    <div class="row" style="justify-content:space-between"><h2>Add books</h2><button class="x" aria-label="Close" data-act="closeadd">${ic("x", 18)}</button></div>
+    ${files ? `<div>${files}</div>` : ""}
+    <button class="morefiles" data-act="choose" ${a.sending ? "disabled" : ""}>${ic("plus", 16)}${a.items.length ? "Add more files" : "Choose EPUB files"}</button>
+    <div style="display:flex;flex-direction:column;gap:10px"><div class="cap">Send to</div><div style="display:flex;flex-direction:column;gap:8px">${targets}</div></div>
+    <div class="dfoot"><span class="s13 dim">${sum}</span><div class="row" style="gap:12px;flex:1;justify-content:flex-end"><button class="btn lg" data-act="closeadd">${a.done ? "Done" : "Cancel"}</button>
+      <button class="btn lg pri" data-act="send" ${!a.sending && n.ready && !n.conv && count && !a.done ? "" : "disabled"}>${ic("send", 16)}${a.sending ? "Sending…" : C.on ? "Put on the shelf" : "Send to " + count + (count === 1 ? " device" : " devices")}</button></div></div></div></div>`;
+}
+
+function syncDialog() {
+  const y = S.sync, n = usable().length;
+  if (C.on) return `<div class="scrim" data-act="closesync"><div class="dialog" role="dialog" aria-label="Address and home key"><span class="grab"></span>
+    <div class="row" style="justify-content:space-between"><h2>Address and home key</h2><button class="x" aria-label="Close" data-act="closesync">${ic("x", 18)}</button></div>
+    <p class="dim">Every Perch needs these two values to collect books from the shelf and share reading places. Enter them in a device's own portal under Cloud sync, or over USB with <b class="b">sync &lt;address&gt; &lt;key&gt;</b>.</p>
+    <label class="field"><span class="cap">Service address</span><input id="surl" type="url" readonly value="${esc(y.url)}"></label>
+    <label class="field"><span class="cap">Home key</span><input id="skey" type="text" readonly autocomplete="off" spellcheck="false" value="${esc(y.key)}"></label>
+    <div class="s13 dim" style="min-height:18px">Anyone with the key can read and change your books, positions and notes. Keep it private.</div>
+    <div class="dfoot"><div class="row" style="gap:12px;flex:1;justify-content:flex-end"><button class="btn lg pri" data-act="closesync">Done</button></div></div></div></div>`;
+  return `<div class="scrim" data-act="closesync"><div class="dialog" role="dialog" aria-label="Cloud sync"><span class="grab"></span>
+    <div class="row" style="justify-content:space-between"><h2>Cloud sync</h2><button class="x" aria-label="Close" data-act="closesync">${ic("x", 18)}</button></div>
+    <p class="dim">Your devices save where you are in each book to your own sync service and pick up the newest position when a book is opened. They all need the same address and home key; saving here sends both to every paired device that is online.</p>
+    <label class="field"><span class="cap">Service address</span><input id="surl" type="url" placeholder="https://perch-sync.example.workers.dev" value="${esc(y.url)}"></label>
+    <label class="field"><span class="cap">Home key</span><span class="row" style="gap:8px"><input id="skey" type="text" autocomplete="off" spellcheck="false" placeholder="a long random key" value="${esc(y.key)}"><button class="btn lg" type="button" data-act="genkey">Generate</button></span></label>
+    <div class="s13" style="color:${y.bad ? "var(--red)" : "var(--dim)"};min-height:18px">${esc(y.msg || "Anyone with the key can read and change your positions. Keep it private.")}</div>
+    <div class="dfoot"><button class="btn lg danger" data-act="syncoff">Turn off</button><div class="row" style="gap:12px;flex:1;justify-content:flex-end"><button class="btn lg" data-act="closesync">Cancel</button>
+      <button class="btn lg pri" data-act="savesync">Save to ${n} ${n === 1 ? "device" : "devices"}</button></div></div></div></div>`;
+}
+async function saveSync(url, key) {
+  const devs = usable(), bad = [];
+  for (const d of devs) { try { await post(d, "/api/sync?url=" + encodeURIComponent(url) + "&key=" + encodeURIComponent(key)); } catch (e) { bad.push(d.name + ": " + e.message); } }
+  if (bad.length) { S.sync.msg = bad.join("; "); S.sync.bad = true; S.sync.url = url; S.sync.key = key; return render(); }
+  S.sync = null; N.cloud = undefined; N.items = null; toast(url ? "Cloud sync saved" : "Cloud sync turned off"); await refresh(false); loadNotes(true);
+}
+// ---- notes: bookmarks, highlights and the reader's own notes from every device, kept by the cloud sync service.
+// The page reads and changes them there directly, with the address and home key the device it came from holds.
+const N = {cloud: undefined, items: null, at: 0, err: "", busy: false, edit: null, kind: "all", q: "", chs: {}};   // chs: each book's chapter titles, as a device lists them
+async function loadChapters(files) {   // one book at a time, from a device that holds it
+  for (const f of files) {
+    if (f in N.chs) continue; const b = library().find(x => x.file === f), o = b && b.on.find(o => o.d.online && o.d.paired); if (!o) continue;
+    N.chs[f] = null;
+    try { N.chs[f] = (await (await dget(o.d, "/api/book?file=" + encodeURIComponent(f), 15000)).json()).chapters; render(); } catch (e) { delete N.chs[f]; }
+  }
+}
+// a chapter as the device names it: "Ch 6" for a title like "6 Wada" or "Chapter 6", else the title; nothing until the titles are known
+function chLabel(file, ch) { const t = (N.chs[file] || [])[ch]; if (t == null) return ""; const m = /^(?:chapter\s+)?(\d+)(?:\s|$|[.:])/i.exec(t); return m ? "Ch " + m[1] : t.length > 28 ? t.slice(0, 27) + "…" : t; }
+async function cloudCfg() {
+  if (N.cloud !== undefined) return N.cloud;
+  try { const j = await (await dget(S.self, "/api/sync")).json(); N.cloud = j.url && j.key ? {url: j.url, key: j.key} : null; } catch (e) { return null; }
+  return N.cloud;
+}
+async function cloud(path, opt = {}) {
+  const c = await cloudCfg(); if (!c) throw new Error("no sync");
+  const r = await fetch(c.url + path, {...opt, headers: {authorization: "Bearer " + c.key, "content-type": "application/json"}});
+  if (!r.ok) throw new Error("sync service: " + r.status); return r.json();
+}
+async function loadNotes(force) {
+  if (N.busy || S.pairFor || (!force && N.items && Date.now() - N.at < (C.on ? 600000 : 60000))) return;
+  N.busy = true;
+  try { if (await cloudCfg()) { N.items = await cloud("/v1/notes"); N.at = Date.now(); N.err = ""; } else N.items = null; }
+  catch (e) { N.err = "Could not reach the sync service"; }
+  N.busy = false; render(); if (N.items) loadChapters(Object.keys(N.items));
+}
+const kindOf = it => it.k === "m" ? "m" : it.n ? "n" : "h";
+const KIND = {h: "Highlight", n: "Note", m: "Bookmark"};
+function allNotes() { const out = []; for (const [book, items] of Object.entries(N.items || {})) for (const it of items) if (!it.del) out.push({...it, book}); return out; }
+function bookOf(file) { return library().find(b => b.file === file) || {file, title: file.replace(/\.txt$/, "").replace(/[-_]+/g, " ").replace(/^./, c => c.toUpperCase()), author: ""}; }
+const day = t => new Date(t * 1000).toLocaleDateString([], {day: "numeric", month: "short"});
+function noteItem(it) {
+  const k = kindOf(it), editing = N.edit === it.id;
+  const words = it.q ? (it.k === "h" ? `<div class="quote">“${esc(it.q)}”</div>` : `<div class="mtext">${esc(it.q)}</div>`)
+    : `<div class="mtext s13">Open this book on a Perch to fill in ${it.k === "h" ? "the highlighted words" : "the page's first words"}.</div>`;
+  const note = editing ? `<div class="nedit"><textarea id="ntext" maxlength="2000" placeholder="Write a note" aria-label="Note">${esc(it.n || "")}</textarea>
+      <div class="row" style="gap:8px;justify-content:flex-end"><button class="btn" data-act="ncancel">Cancel</button><button class="btn pri" data-act="nsave" data-id="${it.id}" data-book="${esc(it.book)}">Save</button></div></div>`
+    : it.n ? `<div class="nbox">${ic("notepen", 16, "#2b5d4c")}<span>${esc(it.n)}</span></div>` : "";
+  const where = [KIND[k], chLabel(it.book, it.ch), it.pct + "%", it.dev, day(it.t)].filter(Boolean).join(" · ");
+  const acts = (it.k === "h" && !editing ? `<button class="lnk" data-act="nedit" data-id="${it.id}" aria-label="${it.n ? "Edit note" : "Add a note"}">${ic(it.n ? "pencil" : "plus", 14, "#2b5d4c")}${it.n ? "Edit note" : "Add note"}</button>` : "")
+    + `<button class="icb" aria-label="Delete" data-act="ndel" data-id="${it.id}" data-book="${esc(it.book)}">${ic("trash", 16, "#6b665e")}</button>`;
+  return `<article class="note">${words}${note}<div class="meta"><span>${ic(k === "n" ? "notepen" : k === "h" ? "highlighter" : "bookmark", 14, "#6b665e")}<span class="ell">${esc(where)}</span></span><span class="row" style="gap:4px">${acts}</span></div></article>`;
+}
+function notesFor(file) { return allNotes().filter(x => x.book === file).sort((a, b) => b.t - a.t); }
+function bookNotes(file) {   // the book page's section: the two newest, and a way to all of them
+  const list = N.items ? notesFor(file) : [];
+  const body = !(S.self.info || {}).sync ? `<div class="note"><span class="s13 dim">Highlights and notes from every device appear here once cloud sync is on. <a class="b" href="#" data-act="sync">Set up cloud sync</a></span></div>`
+    : !N.items ? `<div class="note"><span class="s13 dim">${N.err ? esc(N.err) : "Loading…"}</span></div>`
+    : list.length ? list.slice(0, 2).map(noteItem).join("") : `<div class="note"><span class="s13 dim">No highlights yet. Hold a word on your Perch to highlight it, or tap a page's top right corner to bookmark it.</span></div>`;
+  return `<section class="sub" style="gap:12px"><div class="row" style="justify-content:space-between;align-items:baseline"><h2>Highlights and notes</h2>${list.length ? `<a class="s13 b" href="#/notes/${encodeURIComponent(file)}">See all ${list.length}</a>` : ""}</div>
+    <div class="nbook notesec">${body}</div></section>`;
+}
+function notesView(file) {
+  const all = allNotes(), cnt = {all: all.length, h: 0, n: 0, m: 0}, per = {};
+  for (const x of all) { cnt[kindOf(x)]++; per[x.book] = (per[x.book] || 0) + 1; }
+  const q = N.q.trim().toLowerCase();
+  const list = all.filter(x => (N.kind === "all" || kindOf(x) === N.kind) && (!file || x.book === file) && (!q || ((x.q || "") + " " + (x.n || "")).toLowerCase().includes(q)));
+  const books = [...new Set(list.map(x => x.book))].map(bookOf).sort((a, b) => a.title.localeCompare(b.title));
+  const groups = books.map(b => { const its = list.filter(x => x.book === b.file).sort((x, y) => y.t - x.t);
+    return `<section class="nbook"><header>${coverTile(b, "sm")}<div class="grow"><div class="b ell" style="line-height:20px">${esc(b.title)}</div><div class="s13 dim ell">${esc([b.author, its.length + (its.length === 1 ? " item" : " items")].filter(Boolean).join(" · "))}</div></div></header>${its.map(noteItem).join("")}</section>`; }).join("");
+  const kinds = [["all", "Everything", "layers"], ["h", "Highlights", "highlighter"], ["n", "Notes", "notepen"], ["m", "Bookmarks", "bookmark"]];
+  const href = k => `#/notes${file ? "/" + encodeURIComponent(file) : ""}`;
+  const side = `<aside class="aside"><div class="flt">${kinds.map(([k, l, i]) => `<a href="${href(k)}" class="${N.kind === k ? "on" : ""}" data-act="nkind" data-k="${k}">${ic(i, 16, "#6b665e")}<span>${l}</span><span class="n">${cnt[k]}</span></a>`).join("")}</div>
+    <div class="flt"><div class="cap" style="padding:0 12px 6px">Books</div><a href="#/notes" class="bk ${file ? "" : "on"}"><span class="ell">All books</span><span class="n">${all.length}</span></a>${Object.keys(per).map(bookOf).sort((a, b) => a.title.localeCompare(b.title)).map(b => `<a href="#/notes/${encodeURIComponent(b.file)}" class="bk ${file === b.file ? "on" : ""}"><span class="ell">${esc(b.title)}</span><span class="n">${per[b.file]}</span></a>`).join("")}</div></aside>`;
+  const chips = `<div class="kchips">${kinds.map(([k, l]) => `<a href="#" class="kchip ${N.kind === k ? "on" : ""}" data-act="nkind" data-k="${k}">${k === "all" ? "All" : l} ${cnt[k]}</a>`).join("")}${file ? `<a href="#/notes" class="kchip on">${esc(bookOf(file).title.slice(0, 24))} ${ic("x", 14, "#fff")}</a>` : ""}</div>`;
+  const devs = new Set(all.map(x => x.dev).filter(Boolean)).size, ago = N.at ? Math.round((Date.now() - N.at) / 60000) : 0;
+  const sub = `${all.length} from ${devs || 1} ${devs === 1 ? "device" : "devices"} · synced ${ago < 1 ? "just now" : ago + " min ago"}`;
+  let body;
+  if (!(S.self.info || {}).sync) body = `<div class="notice"><h2 style="font-size:20px;line-height:28px">Notes need cloud sync</h2><p class="dim">Bookmarks, highlights and notes from every Perch are collected by your sync service. Set it up once and they all appear here.</p><button class="btn lg pri" data-act="sync">Set up cloud sync</button></div>`;
+  else if (!N.items) body = `<div class="notice"><p class="dim">${N.err ? esc(N.err) : "Loading notes…"}</p>${N.err ? `<button class="btn" data-act="nreload">Try again</button>` : ""}</div>`;
+  else if (!list.length) body = `<div class="notice"><p class="dim">${all.length ? "Nothing matches." : "No notes yet. Hold a word on your Perch to highlight it, or tap a page's top right corner to bookmark it."}</p></div>`;
+  else body = groups;
+  return header("notes") + `<main class="nmain">${chips}<div class="nwrap">${side}<div style="display:flex;flex-direction:column;gap:20px;min-width:0">
+      <div class="nhead"><div><h1>Notes</h1><div class="s13 dim">${N.items ? esc(sub) : ""}</div></div>
+        <div class="row" style="gap:12px"><label class="search">${ic("search", 16)}<input id="nq" type="search" placeholder="Search notes" value="${esc(N.q)}" aria-label="Search notes"></label><button class="btn lg" data-act="nexport" ${list.length ? "" : "disabled"}>${ic("download", 16)}Export</button></div></div>
+      <div class="nlist">${body}</div></div></div></main>${list.length ? `<div class="expfab"><button class="btn" data-act="nexport">${ic("download", 18)}Export notes</button></div>` : ""}`;
+}
+function exportNotes() {   // Markdown, grouped by book, in the order shown
+  const file = (/^#\/notes\/(.+)$/.exec(location.hash) || [])[1], f = file && decodeURIComponent(file), q = N.q.trim().toLowerCase();
+  const list = allNotes().filter(x => (N.kind === "all" || kindOf(x) === N.kind) && (!f || x.book === f) && (!q || ((x.q || "") + " " + (x.n || "")).toLowerCase().includes(q)));
+  let md = "# Notes from Perch\n";
+  for (const b of [...new Set(list.map(x => x.book))].map(bookOf).sort((a, b) => a.title.localeCompare(b.title))) {
+    md += `\n## ${b.title}\n${b.author ? "\n*" + b.author + "*\n" : ""}`;
+    for (const x of list.filter(x => x.book === b.file).sort((p, r) => p.ch - r.ch || p.rel - r.rel)) {
+      md += "\n" + (x.k === "h" ? "> " + (x.q || "(words not synced yet)").replace(/\n/g, "\n> ") : x.q ? "Bookmark: " + x.q : "Bookmark") + "\n";
+      if (x.n) md += "\n" + x.n + "\n";
+      md += `\n${[KIND[kindOf(x)], chLabel(x.book, x.ch)].filter(Boolean).join(" · ")} · ${x.pct}%${x.dev ? " · " + x.dev : ""} · ${new Date(x.t * 1000).toLocaleDateString([], {day: "numeric", month: "short", year: "numeric"})}\n`;
+    }
+  }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([md], {type: "text/markdown"})); a.download = "perch-notes.md"; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+async function notePost(book, item) {   // one change, merged by the service like a device's; its answer is the book's new set
+  const j = await cloud("/v1/notes/" + encodeURIComponent(book), {method: "POST", body: JSON.stringify({items: [item], dev: "Portal"})});
+  N.items = N.items || {}; N.items[book] = j.items.filter(x => !x.del); if (!N.items[book].length) delete N.items[book]; render();
+}
+const plain = it => { const o = {...it}; delete o.book; return o; };
+
+function render() {
+  const app = $("#app"), fid = document.activeElement && document.activeElement.id, q = fid === "q" || fid === "nq", pos = q ? document.activeElement.selectionStart : 0;
+  const draft = $("#ntext") ? $("#ntext").value : null;
+  const m = /^#\/book\/(.+)$/.exec(location.hash), nm = /^#\/notes(?:\/(.+))?$/.exec(location.hash);
+  app.innerHTML = S.pairFor ? (C.on ? keyView() : pairView()) : (m ? bookView(decodeURIComponent(m[1])) : nm ? notesView(nm[1] && decodeURIComponent(nm[1])) : libraryView()) + (S.add ? addDialog() : "") + (S.sync ? syncDialog() : "");
+  if (q && $("#" + fid)) { $("#" + fid).focus(); $("#" + fid).setSelectionRange(pos, pos); }
+  if ($("#ntext")) { if (draft !== null) $("#ntext").value = draft; else { const t = $("#ntext"); t.focus(); t.setSelectionRange(t.value.length, t.value.length); } }
+  if (S.pairFor) { if (C.on) wireKey(); else wirePair(); } else loadCovers();
+}
+function toast(t) { clearTimeout(S.toastT); let el = $(".toast"); if (!el) { el = document.createElement("div"); el.className = "toast"; document.body.appendChild(el); } el.textContent = t; S.toastT = setTimeout(() => el.remove(), 3500); }
+
+// ---- pairing form: six boxes that behave like one field
+function wirePair() {
+  const boxes = [...document.querySelectorAll(".code input")], d = S.pairFor;
+  boxes.forEach((b, i) => {
+    b.oninput = () => {   // one digit a box; several at once (autofill, fast typing) spill into the boxes that follow
+      const t = b.value.replace(/\D/g, ""); b.value = t.slice(0, 1);
+      [...t.slice(1)].forEach((c, k) => { if (boxes[i + 1 + k]) boxes[i + 1 + k].value = c; });
+      if (t) (boxes[Math.min(i + t.length, 5)] || b).focus();
+    };
+    b.onkeydown = e => { if (e.key === "Backspace" && !b.value && boxes[i - 1]) { boxes[i - 1].focus(); boxes[i - 1].value = ""; } };
+    b.onpaste = e => { e.preventDefault(); const t = (e.clipboardData.getData("text") || "").replace(/\D/g, "").slice(0, 6); [...t].forEach((c, k) => { if (boxes[k]) boxes[k].value = c; }); (boxes[Math.min(t.length, 5)] || b).focus(); };
+  });
+  if (boxes[0]) boxes[0].focus();
+  $("#keep").onchange = e => e.target.nextElementSibling.classList.toggle("on", e.target.checked);
+  $("#keep").nextElementSibling.onclick = () => {};
+  $("#pairform").onsubmit = async e => {
+    e.preventDefault(); const code = boxes.map(b => b.value).join(""), msg = $("#pairmsg");
+    if (code.length !== 6) { msg.textContent = "Enter all six digits"; return; }
+    try {
+      const r = await fetch(base(d) + "/api/pair?code=" + code + "&keep=" + ($("#keep").checked ? 1 : 0), {method: "POST"});
+      if (!r.ok) { msg.textContent = await r.text(); boxes.forEach(b => b.value = ""); boxes[0].focus(); return; }
+      d.token = (await r.json()).token; d.paired = true; remember(d); S.pairFor = null; stopPairPoll(); await refresh(true);
+    } catch (err) { msg.textContent = "Could not reach the device"; }
+  };
+  stopPairPoll(); S.pairPoll = setInterval(async () => {   // keep the countdown honest
+    try { const i = await (await get(base(d) + "/api/info", 2500)).json(); d.info = i; const el = $("#left span"); if (el) el.textContent = i.pairing ? "A new code appears in 0:" + String(i.left).padStart(2, "0") : "Open Settings, then Portal on the device to see the code"; } catch (e) {}
+  }, 2000);
+}
+function stopPairPoll() { clearInterval(S.pairPoll); }
+
+// ---- adding books: convert here, then send the text (and cover) to each chosen device
+function openAdd(files) {
+  if (!S.add) S.add = {items: [], targets: new Set(usable().map(d => d.id)), sending: false, done: false};
+  if (files) for (const f of files) {
+    const it = {name: f.name, file: f, status: /\.epub$/i.test(f.name) ? "queued" : "error", msg: "Not an EPUB. Only .epub files can be added"};
+    S.add.items.push(it);
+  }
+  render(); pump();
+}
+async function pump() {   // one conversion at a time
+  const a = S.add; if (!a || a.busy) return; const it = a.items.find(f => f.status === "queued"); if (!it) return;
+  a.busy = true; it.status = "converting"; render();
+  try {
+    if (!hyphReady) { try { BookConvert.setHyphenationPatterns(await (await fetch("/hyph-en-us.txt")).text()); } catch (e) {} hyphReady = true; }
+    const zip = await JSZip.loadAsync(await it.file.arrayBuffer()), b = await BookConvert.convertEpub(zip);
+    if (!b.chapters.length) throw new Error("No text found in this EPUB");
+    it.title = b.title; it.text = b.text; it.slug = BookConvert.slug(b.title); it.cov = null;
+    if (b.cover) { try { it.cov = await BookConvert.coverBytes(zip, b.cover); it.cvl = await BookConvert.coverLarge(zip, b.cover); } catch (e) {} }
+    it.img = null; if (b.pictures.length && (C.on || usable().some(d => d.type === "epaper"))) { try { it.img = await BookConvert.picturePack(zip, b.pictures, b.cover); } catch (e) {} }   // the book's pictures, for the Perches that show them
+    it.status = "ready"; it.msg = [b.author, fmt(b.text.length), "ready"].filter(Boolean).join(" · ");
+  } catch (e) { it.status = "error"; it.msg = e.message || "Could not read this file"; }
+  a.busy = false; if (S.add === a) { render(); pump(); }
+}
+function upload(d, name, blob, onp) {
+  return new Promise((res, rej) => {
+    const x = new XMLHttpRequest();
+    if (d.cloud) {   // the shelf takes the bytes as they are
+      x.open("PUT", "/v1/shelf/" + encodeURIComponent(name)); x.setRequestHeader("authorization", "Bearer " + C.key);
+      x.upload.onprogress = e => { if (e.lengthComputable && onp) onp(e.loaded / e.total); };
+      x.onload = () => { let m = ""; try { m = JSON.parse(x.responseText).error; } catch (e) {} x.status === 200 ? res() : rej(new Error(m || "upload failed (" + x.status + ")")); }; x.onerror = () => rej(new Error("upload failed"));
+      return x.send(blob);
+    }
+    x.open("POST", withT(d, "/api/upload"));
+    x.upload.onprogress = e => { if (e.lengthComputable && onp) onp(e.loaded / e.total); };
+    x.onload = () => x.status === 200 ? res() : rej(new Error(x.responseText || "upload failed (" + x.status + ")")); x.onerror = () => rej(new Error("upload failed"));
+    const fd = new FormData(); fd.append("file", blob, name); x.send(fd);
+  });
+}
+async function sendAll() {
+  const a = S.add, devs = [...a.targets].map(id => S.devs[id]).filter(d => d && d.online && d.paired); a.sending = true; let failed = 0;
+  for (const it of a.items.filter(f => f.status === "ready")) {
+    it.status = "sending"; let done = 0, bad = [];
+    for (const d of devs) {
+      it.msg = "Sending to " + d.name; it.pct = 100 * done / devs.length; render();
+      try {
+        if (d.cloud) for (const [ext, has] of [["cov", it.cov], ["cvl", it.cvl], ["img", it.img]]) if (!has && C.shelf[it.slug.replace(/\.txt$/, "." + ext)]) { try { await cw("/v1/shelf/" + it.slug.replace(/\.txt$/, "." + ext), {method: "DELETE"}); } catch (e) {} }   // an older upload's sidecar this one has none of
+        await upload(d, it.slug, new Blob([it.text], {type: "text/plain"}), p => { it.pct = 100 * (done + p) / devs.length; const i = $(".file .thin:not(.busy) i"); if (i) i.style.width = it.pct + "%"; });
+        if (it.cov) { try { await upload(d, it.slug.replace(/\.txt$/, ".cov"), new Blob([it.cov])); } catch (e) {} }
+        if (it.cvl && (d.type === "epaper" || d.cloud)) { try { await upload(d, it.slug.replace(/\.txt$/, ".cvl"), new Blob([it.cvl])); } catch (e) {} }   // the full-screen cover, only where it is shown
+        if (it.img && (d.type === "epaper" || d.cloud)) { try { await upload(d, it.slug.replace(/\.txt$/, ".img"), new Blob([it.img])); } catch (e) {} }   // and the book's pictures
+      } catch (e) { bad.push(d.cloud ? "the shelf (" + e.message + ")" : d.name); }
+      done++;
+    }
+    if (bad.length) { it.status = "error"; it.msg = "Not sent to " + bad.join(", "); failed++; } else { it.status = "sent"; it.msg = "Sent to " + devs.map(d => d.name).join(", "); }
+    render();
+  }
+  a.sending = false; a.done = true; render(); await refresh(false);
+  if (!failed && S.add === a) { S.add = null; render(); toast(C.on ? "On the shelf. Each Perch collects it at its next sync" : "Books sent"); }
+}
+
+// ---- actions
+document.addEventListener("click", async e => {
+  const t = e.target.closest("[data-act]"); if (S.menu && (!t || t.dataset.act !== "menu")) { S.menu = false; if (!t) return render(); } if (!t) return; const act = t.dataset.act;
+  if (act === "closeadd") { if (e.target !== t && !e.target.closest("button[data-act=closeadd]")) return; if (S.add && S.add.sending) return; S.add = null; return render(); }
+  if (act === "closesync") { if (e.target !== t && !e.target.closest("button[data-act=closesync]")) return; S.sync = null; return render(); }
+  e.preventDefault();
+  if (act === "menu") { S.menu = !S.menu; return render(); }
+  if (act === "sync") { S.sync = {url: "", key: "", msg: ""}; try { const j = await (await dget(S.self, "/api/sync")).json(); S.sync.url = j.url; S.sync.key = j.key; if (j.err) S.sync.msg = "Last attempt failed: " + j.err; } catch (err) {} render(); }
+  else if (act === "genkey") { const a = new Uint8Array(24); crypto.getRandomValues(a); $("#skey").value = [...a].map(b => b.toString(16).padStart(2, "0")).join(""); }
+  else if (act === "savesync") { const url = $("#surl").value.trim().replace(/\/+$/, ""), key = $("#skey").value.trim(); if (!/^https:\/\//.test(url) || key.length < 24) { S.sync.url = url; S.sync.key = key; S.sync.msg = "Enter an https address and a key of at least 24 characters"; S.sync.bad = true; return render(); } saveSync(url, key); }
+  else if (act === "syncoff") saveSync("", "");
+  else if (act === "scan") { S.scanning = true; render(); refresh(true); }
+  else if (act === "nkind") { N.kind = t.dataset.k; render(); }
+  else if (act === "nreload") { N.err = ""; N.cloud = undefined; render(); loadNotes(true); }
+  else if (act === "nexport") exportNotes();
+  else if (act === "nedit") { N.edit = +t.dataset.id; render(); }
+  else if (act === "ncancel") { N.edit = null; render(); }
+  else if (act === "nsave" || act === "ndel") {
+    const it = allNotes().find(x => x.id === +t.dataset.id); if (!it) return;
+    const now = Math.max(Math.floor(Date.now() / 1000), it.t + 1);
+    if (act === "ndel" && !confirm("Delete this " + KIND[kindOf(it)].toLowerCase() + " from every device?")) return;
+    try {
+      if (act === "nsave") { const text = $("#ntext").value.trim(); N.edit = null; await notePost(it.book, {...plain(it), n: text, t: now, dev: "Portal"}); toast(text ? "Note saved" : "Note removed"); }
+      else { await notePost(it.book, {id: it.id, del: 1, t: now}); toast("Deleted. Your devices drop it the next time the book is opened"); }
+    } catch (err) { toast("Could not reach the sync service"); }
+  }
+  else if (act === "add") openAdd();
+  else if (act === "choose") $("#pick").click();
+  else if (act === "rmfile") { S.add.items.splice(+t.dataset.k, 1); render(); }
+  else if (act === "send") sendAll();
+  else if (act === "allch") { S.allCh = !S.allCh; render(); }
+  else if (act === "pair") { S.pairFor = S.devs[t.dataset.id]; render(); }
+  else if (act === "pairback") { S.pairFor = null; stopPairPoll(); render(); }
+  else if (act === "forget" && C.on) { if (!confirm("Sign out? The key is forgotten in this browser; your books and devices are not touched.")) return; C.key = ""; delete store.key; save(); S.devs = {}; S.self.books = []; N.items = null; N.cloud = undefined; S.pairFor = S.self; render(); }
+  else if (act === "forget") { if (!confirm("Forget this browser? You will need the code on the device to pair again.")) return; try { await post(S.self, "/api/unpair"); } catch (err) {} S.self.token = ""; S.self.paired = false; remember(S.self); S.pairFor = S.self; render(); }
+  else if (act === "remove") {
+    const d = S.devs[t.dataset.id], f = t.dataset.file; if (!confirm(d.cloud ? "Take this book off the shelf? Every Perch removes its copy the next time it syncs." : "Remove this book from " + d.name + "?")) return;
+    try { await post(d, "/api/delete?file=" + encodeURIComponent(f)); toast("Removed from " + d.name); } catch (err) { toast("Could not remove it"); }
+    await refresh(false); if (!library().some(b => b.file === f)) location.hash = "#/"; else loadDetail(f);
+  } else if (act === "delall") {
+    const f = t.dataset.file, b = library().find(x => x.file === f); if (!b || !confirm("Delete \"" + b.title + "\" from all your devices?")) return;
+    if (C.on && !b.on.some(o => o.d.cloud)) { try { await cloudApi("/api/delete?file=" + encodeURIComponent(f)); } catch (err) { toast("Could not delete it: " + err.message); return; } }   // only on devices: the shelf still carries the removal to them
+    for (const o of b.on) { if (o.d.online && o.d.paired) { try { await post(o.d, "/api/delete?file=" + encodeURIComponent(f)); } catch (err) {} } else if (!o.d.report) { store.pending.push({id: o.d.id, file: f}); o.d.books = (o.d.books || []).filter(x => x.file !== f); remember(o.d); } }
+    save(); toast("Deleted"); location.hash = "#/"; refresh(false);
+  }
+});
+document.addEventListener("change", e => {
+  if (e.target.dataset.target && S.add) { const id = e.target.dataset.target; e.target.checked ? S.add.targets.add(id) : S.add.targets.delete(id); render(); }
+  if (e.target.id === "pick") { openAdd(e.target.files); e.target.value = ""; }
+});
+document.addEventListener("input", e => { if (e.target.id === "q") { S.query = e.target.value; render(); } else if (e.target.id === "nq") { N.q = e.target.value; render(); } });
+let drag = 0;
+document.addEventListener("dragenter", e => { e.preventDefault(); if (++drag === 1) document.body.classList.add("dragging"); });
+document.addEventListener("dragleave", e => { e.preventDefault(); if (--drag <= 0) { drag = 0; document.body.classList.remove("dragging"); } });
+document.addEventListener("dragover", e => e.preventDefault());
+document.addEventListener("drop", e => { e.preventDefault(); drag = 0; document.body.classList.remove("dragging"); if (!S.pairFor && e.dataTransfer.files.length) openAdd(e.dataTransfer.files); });
+window.addEventListener("hashchange", () => { S.allCh = false; S.detail = null; N.edit = null; render(); loadNotes(false); const m = /^#\/book\/(.+)$/.exec(location.hash); if (m) loadDetail(decodeURIComponent(m[1])); window.scrollTo(0, 0); });
+boot().then(() => { const m = /^#\/book\/(.+)$/.exec(location.hash); if (m && !S.pairFor) loadDetail(decodeURIComponent(m[1])); loadNotes(true); });
+setInterval(() => { if (!S.pairFor && !S.add && !S.sync && N.edit === null && document.visibilityState === "visible" && (!C.on || Date.now() - C.at > 600000)) { refresh(false); loadNotes(false); } }, 30000);
+</script>
+</body>
+</html>

@@ -12,9 +12,14 @@
 // own note on a highlight ("" when there is none); dev: the device that last changed it. Sets merge by id: the copy with
 // the later t wins, a removal beating a tie. A copy that leaves out q or n keeps the stored one, so a device that does
 // not know those fields never erases them.
+//   GET /v1/shelf           the books waiting for the devices: {items: [{f, size, t, title, author} | {f, del: 1, t}]}
+//   PUT /v1/shelf/<file>    the file's bytes (book.txt, or a sidecar book.cov / .cvl / .img); DELETE removes a book
+//   GET /v1/shelf/<file>    the bytes
+//   PUT /v1/dev/<id>        a device's report of itself; GET /v1/dev lists them, for the portal
+// The portal page itself is served from this Worker as static assets (see wrangler.toml), so it needs no device.
 // <book> is the book's file name on the devices. ch = chapter index, rel/len = bytes into the chapter and its length
 // (devices scale by len, so differently converted copies still land on the same paragraph), t = epoch seconds.
-const CORS = {"access-control-allow-origin": "*", "access-control-allow-methods": "GET, PUT, POST, OPTIONS", "access-control-allow-headers": "authorization, content-type"};
+const CORS = {"access-control-allow-origin": "*", "access-control-allow-methods": "GET, PUT, POST, DELETE, OPTIONS", "access-control-allow-headers": "authorization, content-type"};
 const json = (body, status = 200) => new Response(JSON.stringify(body), {status, headers: {"content-type": "application/json", "cache-control": "no-store", ...CORS}});
 async function homeOf(key) {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
@@ -59,10 +64,76 @@ async function notes(req, env, name) {
   return json({items: merged});
 }
 
+// ---- the shelf: book files the portal uploads and every device downloads. One KV value per file, its facts in the
+// key's metadata so listing reads no values. Only the first home to upload may use the shelf (see the README).
+const SHELF_NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,43}\.(txt|cov|cvl|img)$/, EXTS = ["txt", "cov", "cvl", "img"];
+const MAX_FILE = 24 << 20, MAX_SHELF = 600 << 20, MAX_DEVS = 16, MAX_DEV_BOOKS = 400;
+async function listAll(env, prefix) { const out = []; let cursor; do { const l = await env.PERCH.list({prefix, cursor}); out.push(...l.keys); cursor = l.list_complete ? null : l.cursor; } while (cursor); return out; }
+async function shelf(req, env, home, file) {
+  const prefix = home + ":shelf:", now = Math.floor(Date.now() / 1000);
+  if (!file) {
+    if (req.method !== "GET") return json({error: "method"}, 405);
+    const owner = await env.PERCH.get("shelf:owner");   // owner: whether this key may write (null while nobody has yet)
+    return json({owner: owner ? owner === home : null, items: (await listAll(env, prefix)).filter(k => k.metadata).map(k => ({f: k.name.slice(prefix.length), ...k.metadata}))});
+  }
+  if (!SHELF_NAME.test(file) || file.includes("..")) return json({error: "bad name"}, 400);
+  const name = prefix + file;
+  if (req.method === "GET") {
+    const cur = await env.PERCH.getWithMetadata(name, "arrayBuffer");
+    if (!cur.value || !cur.metadata || cur.metadata.del) return json({error: "not on the shelf"}, 404);
+    return new Response(cur.value, {headers: {"content-type": "application/octet-stream", "cache-control": "no-store", ...CORS}});
+  }
+  if (req.method !== "PUT" && req.method !== "DELETE") return json({error: "method"}, 405);
+  const owner = await env.PERCH.get("shelf:owner");   // the shelf holds megabytes, so it is one home's, not anyone's with a key
+  if (owner && owner !== home) return json({error: "this shelf belongs to another home"}, 403);
+  if (req.method === "DELETE") {   // a book goes with its sidecars; what is left is a note for the devices to delete theirs
+    const stem = file.replace(/\.[a-z]+$/, ""), names = file.endsWith(".txt") ? EXTS.map(e => stem + "." + e) : [file];
+    const have = await listAll(env, prefix + stem + ".");   // a .txt the shelf never held is noted as removed too: a book only the devices hold
+    await Promise.all(names.map(async n => { const k = have.find(k => k.name === prefix + n), m = k && k.metadata || (n === file && n.endsWith(".txt") ? {t: 0} : null); if (m && !m.del) await env.PERCH.put(prefix + n, "", {metadata: {del: 1, t: Math.max(now, m.t + 1)}, expirationTtl: TOMB_DAYS * 86400}); }));
+    return json({removed: true});
+  }
+  if (+req.headers.get("content-length") > MAX_FILE) return json({error: "too large"}, 413);
+  const body = await req.arrayBuffer();
+  if (!body.byteLength || body.byteLength > MAX_FILE) return json({error: body.byteLength ? "too large" : "empty"}, body.byteLength ? 413 : 400);
+  const keys = await listAll(env, prefix), old = keys.find(k => k.name === name);
+  const used = keys.reduce((n, k) => n + (k.name !== name && k.metadata && k.metadata.size || 0), 0);
+  if (used + body.byteLength > MAX_SHELF) return json({error: "the shelf is full"}, 507);
+  const meta = {size: body.byteLength, t: Math.max(now, old && old.metadata ? old.metadata.t + 1 : 0)};   // t only ever grows, so a device sees every change
+  if (file.endsWith(".txt")) {   // "\x02Title\nAuthor\n" opens a book
+    const head = new TextDecoder().decode(body.slice(0, 400)), m = /^\x02([^\n]*)\n([^\n]*)\n/.exec(head);
+    if (m) { meta.title = m[1].slice(0, 120); meta.author = m[2].slice(0, 80); }
+  }
+  if (!owner) await env.PERCH.put("shelf:owner", home);
+  await env.PERCH.put(name, body, {metadata: meta});
+  return json({stored: true, f: file, ...meta});
+}
+// ---- what each device last said about itself, so the portal can list devices it cannot reach
+async function devices(req, env, home, id) {
+  const prefix = home + ":dev:";
+  if (!id) {
+    if (req.method !== "GET") return json({error: "method"}, 405);
+    const keys = await listAll(env, prefix), out = [];
+    await Promise.all(keys.map(async k => { try { const v = JSON.parse(await env.PERCH.get(k.name)); if (v) out.push({id: k.name.slice(prefix.length), ...v}); } catch (e) {} }));
+    return json({items: out.sort((a, b) => a.id < b.id ? -1 : 1)});
+  }
+  if (req.method === "DELETE") { await env.PERCH.delete(prefix + id); return json({removed: true}); }
+  if (req.method !== "PUT") return json({error: "method"}, 405);
+  let b; try { b = await req.json(); } catch (e) { return json({error: "bad json"}, 400); }
+  if (!b || typeof b !== "object") return json({error: "bad report"}, 400);
+  const cur = await env.PERCH.get(prefix + id);
+  if (!cur && (await listAll(env, prefix)).length >= MAX_DEVS) return json({error: "too many devices"}, 409);
+  const o = {name: str(b.name, 32) || "Perch", kind: str(b.kind, 32) || "", type: b.type === "epaper" ? "epaper" : "lcd", t: Math.floor(Date.now() / 1000)};
+  if (int(b.bat, 0, 100)) o.bat = b.bat; if (b.charging) o.charging = 1; if (int(b.free, 0, Number.MAX_SAFE_INTEGER)) o.free = b.free;
+  o.books = (Array.isArray(b.books) ? b.books : []).slice(0, MAX_DEV_BOOKS).filter(x => x && typeof x.f === "string" && SHELF_NAME.test(x.f)).map(x => ({f: x.f, pct: int(x.pct, -1, 100) ? x.pct : -1}));
+  await env.PERCH.put(prefix + id, JSON.stringify(o));
+  return json({stored: true});
+}
+
 export default {
   async fetch(req, env) {
     if (req.method === "OPTIONS") return new Response(null, {status: 204, headers: CORS});
     const url = new URL(req.url);
+    if (url.pathname === "/v1/hello") return json({perch: "cloud", shelf: true});   // how the portal page knows it is served from here, not from a device
     const key = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "") || url.searchParams.get("k") || "";
     if (key.length < 24 || key.length > 128) return json({error: "home key required"}, 401);
     const home = await homeOf(key);
@@ -74,6 +145,10 @@ export default {
       await Promise.all(names.map(async n => { const items = JSON.parse((await env.PERCH.get(n)) || "[]").filter(i => !i.del); if (items.length) out[n.slice(prefix.length)] = items; }));
       return json(out);
     }
+    const sm = /^\/v1\/shelf(?:\/([^/]{1,64}))?$/.exec(url.pathname);
+    if (sm) return shelf(req, env, home, sm[1]);
+    const dm = /^\/v1\/dev(?:\/([A-Za-z0-9_-]{1,32}))?$/.exec(url.pathname);
+    if (dm) return devices(req, env, home, dm[1]);
     const nm = /^\/v1\/notes\/([A-Za-z0-9._-]{1,64})$/.exec(url.pathname);
     if (nm) return notes(req, env, home + ":notes:" + nm[1]);
     const m = /^\/v1\/pos(?:\/([A-Za-z0-9._-]{1,64}))?$/.exec(url.pathname);
