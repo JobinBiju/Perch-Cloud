@@ -761,7 +761,16 @@ async function loadNotes(force) {
 }
 const kindOf = it => it.k === "m" ? "m" : it.n ? "n" : "h";
 const KIND = {h: "Highlight", n: "Note", m: "Bookmark"};
-function allNotes() { const out = []; for (const [book, items] of Object.entries(N.items || {})) for (const it of items) if (!it.del) out.push({...it, book}); return out; }
+function allNotes() {   // bookmarks of one place are shown as one (a device has sent the same page under two ids): the one with a note, else the newest, and "same" holds the others' ids
+  const out = [], at = {};
+  for (const [book, items] of Object.entries(N.items || {})) for (const it of items) if (!it.del) {
+    const x = {...it, book, same: []}, key = it.k === "m" ? [book, it.ch, it.rel, it.len].join("|") : null, was = key && at[key];
+    if (!was) { out.push(x); if (key) at[key] = x; continue; }
+    const keep = !!x.n !== !!was.n ? (x.n ? x : was) : x.t > was.t ? x : was, drop = keep === x ? was : x;
+    keep.same = [...was.same, drop.id]; out[out.indexOf(was)] = keep; at[key] = keep;
+  }
+  return out;
+}
 function bookOf(file) { return library().find(b => b.file === file) || {file, title: file.replace(/\.txt$/, "").replace(/[-_]+/g, " ").replace(/^./, c => c.toUpperCase()), author: ""}; }
 const day = t => new Date(t * 1000).toLocaleDateString([], {day: "numeric", month: "short"});
 function noteItem(it) {
@@ -828,7 +837,7 @@ async function notePost(book, item) {   // one change, merged by the service lik
   const j = await cloud("/v1/notes/" + encodeURIComponent(book), {method: "POST", body: JSON.stringify({items: [item], dev: "Portal"})});
   N.items = N.items || {}; N.items[book] = j.items.filter(x => !x.del); if (!N.items[book].length) delete N.items[book]; render();
 }
-const plain = it => { const o = {...it}; delete o.book; return o; };
+const plain = it => { const o = {...it}; delete o.book; delete o.same; return o; };
 
 function render() {
   const app = $("#app"), fid = document.activeElement && document.activeElement.id, q = fid === "q" || fid === "nq", pos = q ? document.activeElement.selectionStart : 0;
@@ -954,7 +963,7 @@ document.addEventListener("click", async e => {
     if (act === "ndel" && !confirm("Delete this " + KIND[kindOf(it)].toLowerCase() + " from every device?")) return;
     try {
       if (act === "nsave") { const text = $("#ntext").value.trim(); N.edit = null; await notePost(it.book, {...plain(it), n: text, t: now, dev: "Portal"}); toast(text ? "Note saved" : "Note removed"); }
-      else { await notePost(it.book, {id: it.id, del: 1, t: now}); toast("Deleted. Your devices drop it the next time the book is opened"); }
+      else { for (const id of [...it.same, it.id]) await notePost(it.book, {id, del: 1, t: now}); toast("Deleted. Your devices drop it the next time the book is opened"); }
     } catch (err) { toast("Could not reach the sync service"); }
   }
   else if (act === "add") openAdd();
