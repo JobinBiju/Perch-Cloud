@@ -259,7 +259,7 @@
   .cover.md { justify-content: flex-start; padding-top: 72px; } .cover.md .orn { position: absolute; bottom: 30px; left: 50%; transform: translateX(-30%); font-family: var(--serif); font-size: 20px; color: #d9c08a; opacity: .8; } .cover .orn { display: none; } .cover.md .orn { display: block; }
   .book, .cols { grid-template-columns: 28px minmax(0, 1fr) 176px 56px 200px !important; } .book { height: 76px; }
   .dvs { display: flex; gap: 12px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text); } .dvs .off { color: #8a857c; display: inline-flex; align-items: center; gap: 5px; } .dvs .off::before { content: ""; width: 6px; height: 6px; border-radius: 50%; box-shadow: inset 0 0 0 1.25px currentColor; }
-  .book.going { opacity: .5; } .nowdot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #b8901c; margin: 0 8px 3px 0; vertical-align: middle; }
+  .book.going { opacity: .5; }
   .nc .none { color: #c9c5bb; } .hl i::after { display: none; } .prog b { font-family: "Plus Jakarta Sans", sans-serif; font-style: normal; font-size: 14px; font-weight: 500; color: var(--text); }
   .cover.mini.v1 { background-image: linear-gradient(transparent 62%, rgba(0,0,0,.25) 62%, rgba(0,0,0,.25) 74%, transparent 74%); } .cover.mini.v1::after { inset: auto; border: 0; }
   .cover.mini.v2::after { inset: 0 auto 0 6px; width: 3px; border: 0; background: rgba(217,192,138,.5); }
@@ -279,7 +279,7 @@
   .ruler { padding: 22px 0 26px; }
   .book, .cols { grid-template-columns: 28px 340px minmax(0, 1fr) 48px 200px !important; } .dvs { display: grid; column-gap: 14px; justify-content: start; }
   .cols .lg { margin-left: 8px; letter-spacing: 0; text-transform: none; font-weight: 500; color: #8a857c; }
-  .nc { text-align: right; } .book .mid { position: relative; } .nowdot { position: absolute; left: -26px; top: 9px; margin: 0; }
+  .nc { text-align: right; } .book .mid { position: relative; }
   .hl { height: 1px; } .hl i { height: 2px; top: -.5px; } .prog .fin { font-family: var(--serif); font-style: italic; font-weight: 400; font-size: 15px; }
   .devs { column-gap: 40px; } .dev, .dev + .dev, .dev:first-child, .dev:last-child { border-left: 0; padding-left: 0; padding-right: 0; } .stats span { gap: 6px; } .stats svg { color: var(--text); }
   .tbtn.ul { border: 0; height: 30px; padding: 0; text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 4px; } .tbtn.ul:hover { background: none; color: var(--text); text-decoration-color: var(--text); }
@@ -573,7 +573,7 @@ function libraryView() {
   const margin = hero && N.items ? notesFor(hero.file).filter(x => (!quote || x.id !== quote.id) && x.q).slice(0, 2) : [];
   const where = b => devs.map(d => !b.on.some(o => o.d === d) ? "<span></span>" : up(d) ? `<span>${esc(short(d))}</span>` : `<span class="off" title="${esc(d.name)} is ${d.report ? "asleep or off" : "offline"}">${esc(short(d))}</span>`).join(""), grid = "";
   const rows = list.map(b => `<a class="book${b.going ? " going" : ""}" href="#/book/${encodeURIComponent(b.file)}">${coverTile(b, "mini")}
-      <div class="mid"><div class="ti ell">${hero && b.file === hero.file ? `<i class="nowdot" title="Reading now"></i>` : ""}${esc(b.title)}</div><div class="au ell">${b.going ? "Removed. Leaves " + esc(b.on.map(o => o.d.name).join(", ")) + " at its next sync" : esc(b.author || "")}</div>
+      <div class="mid"><div class="ti ell">${esc(b.title)}</div><div class="au ell">${b.going ? "Removed. Leaves " + esc(b.on.map(o => o.d.name).join(", ")) + " at its next sync" : esc(b.author || "")}</div>
         <div class="under"><span class="chips">${b.on.slice(0, 2).map(chip).join("")}${b.on.length > 2 ? `<span class="chip">+${b.on.length - 2}</span>` : ""}</span>${progress(b.pct)}</div></div>
       <span class="dvs" style="grid-template-columns:repeat(${devs.length},64px)">${where(b)}</span><span class="nc">${per[b.file] || ""}</span><div class="pr">${progress(b.pct)}</div></a>`).join("");
   const ago = N.at ? Math.round((Date.now() - N.at) / 60000) : -1, hd = heroDev(hero || {on: []}), hon = !hero ? "" : C.on ? (C.pos[hero.file] || {}).dev || "" : hd ? hd.name : "";
