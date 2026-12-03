@@ -16,6 +16,7 @@
 //   PUT /v1/shelf/<file>    the file's bytes (book.txt, or a sidecar book.cov / .cvl / .img); DELETE removes a book
 //   GET /v1/shelf/<file>    the bytes
 //   PUT /v1/dev/<id>        a device's report of itself; GET /v1/dev lists them, for the portal
+//   PUT /v1/dev/<id>/name   {name}: rename a device; its next report's answer carries {rename} until it reports that name
 // The portal page itself is served from this Worker as static assets (see wrangler.toml), so it needs no device.
 // <book> is the book's file name on the devices. ch = chapter index, rel/len = bytes into the chapter and its length
 // (devices scale by len, so differently converted copies still land on the same paragraph), t = epoch seconds.
@@ -113,7 +114,12 @@ async function devices(req, env, home, id) {
   if (!id) {
     if (req.method !== "GET") return json({error: "method"}, 405);
     const keys = await listAll(env, prefix), out = [];
-    await Promise.all(keys.map(async k => { try { const v = JSON.parse(await env.PERCH.get(k.name)); if (v) out.push({id: k.name.slice(prefix.length), ...v}); } catch (e) {} }));
+    await Promise.all(keys.map(async k => { try {
+      const v = JSON.parse(await env.PERCH.get(k.name)), id = k.name.slice(prefix.length);
+      if (!v) return;
+      const want = await env.PERCH.get(home + ":rename:" + id);   // a name the app gave that the device has not taken yet
+      out.push(want && want !== v.name ? {id, ...v, rename: want} : {id, ...v});
+    } catch (e) {} }));
     return json({items: out.sort((a, b) => a.id < b.id ? -1 : 1)});
   }
   if (req.method === "DELETE") { await env.PERCH.delete(prefix + id); return json({removed: true}); }
@@ -126,7 +132,20 @@ async function devices(req, env, home, id) {
   if (int(b.bat, 0, 100)) o.bat = b.bat; if (b.charging) o.charging = 1; if (int(b.free, 0, Number.MAX_SAFE_INTEGER)) o.free = b.free;
   o.books = (Array.isArray(b.books) ? b.books : []).slice(0, MAX_DEV_BOOKS).filter(x => x && typeof x.f === "string" && SHELF_NAME.test(x.f)).map(x => ({f: x.f, pct: int(x.pct, -1, 100) ? x.pct : -1}));
   await env.PERCH.put(prefix + id, JSON.stringify(o));
-  return json({stored: true});
+  const want = await env.PERCH.get(home + ":rename:" + id);
+  if (want && want === o.name) { await env.PERCH.delete(home + ":rename:" + id); return json({stored: true}); }   // taken
+  return json(want ? {stored: true, rename: want} : {stored: true});
+}
+
+// PUT /v1/dev/<id>/name {"name": "..."}: the app renames a device; the device takes it from its next report's answer
+async function rename(req, env, home, id) {
+  if (req.method !== "PUT") return json({error: "method"}, 405);
+  let b; try { b = await req.json(); } catch (e) { return json({error: "bad json"}, 400); }
+  const name = typeof b?.name === "string" ? b.name.trim() : "";
+  if (!name || [...name].length > 32 || /[\u0000-\u001f\u007f]/.test(name)) return json({error: "a name is 1 to 32 characters"}, 400);
+  if (!(await env.PERCH.get(home + ":dev:" + id))) return json({error: "no such device"}, 404);
+  await env.PERCH.put(home + ":rename:" + id, name);
+  return json({stored: true, rename: name});
 }
 
 export default {
@@ -147,6 +166,8 @@ export default {
     }
     const sm = /^\/v1\/shelf(?:\/([^/]{1,64}))?$/.exec(url.pathname);
     if (sm) return shelf(req, env, home, sm[1]);
+    const rn = /^\/v1\/dev\/([A-Za-z0-9_-]{1,32})\/name$/.exec(url.pathname);
+    if (rn) return rename(req, env, home, rn[1]);
     const dm = /^\/v1\/dev(?:\/([A-Za-z0-9_-]{1,32}))?$/.exec(url.pathname);
     if (dm) return devices(req, env, home, dm[1]);
     const nm = /^\/v1\/notes\/([A-Za-z0-9._-]{1,64})$/.exec(url.pathname);

@@ -135,10 +135,13 @@ Only one home may write to the shelf: the first to upload a file. Another home's
 | `PUT /v1/dev/<id>` | a report | `{"stored": true}` |
 | `GET /v1/dev` | | `{"items": [...]}`, each with its `id` and the time `t` it was stored |
 | `DELETE /v1/dev/<id>` | | `{"removed": true}` |
+| `PUT /v1/dev/<id>/name` | `{"name": "Kitchen Sticky"}` | `{"stored": true, "rename": "Kitchen Sticky"}`; `404` for an unknown device |
 
 ```json
 {"name": "Perch Sticky", "kind": "3.97\u2033 E-paper", "type": "epaper", "bat": 58, "charging": 0, "free": 15100000000, "books": [{"f": "walden.txt", "pct": 33}]}
 ```
+
+**Renaming.** The app (or portal) can rename a device that is asleep: `PUT /v1/dev/<id>/name` stores the name, trimmed, 1 to 32 characters, no control characters, as pending. While it is pending, `GET /v1/dev` shows it as the item's `rename`, and the answer to that device's next report is `{"stored": true, "rename": "<name>"}`. The device saves the name as its own and reports with it from then on; a report that carries the pending name clears it. A device that ignores `rename` keeps its old name, and the rename stays pending.
 
 `<id>` is the device's own stable id (`[A-Za-z0-9_-]`, up to 32 characters). `type` is `"lcd"` or `"epaper"`, `bat` a percentage (left out on mains), `free` bytes of book storage, `pct` is -1 for a book never opened. A device sends a report with each shelf check: when it wakes or joins the network, when its library is opened, and about every 15 minutes while it stays awake. The portal uses them to show devices it cannot reach, and shows one as online while its newest report is under 20 minutes old. Each report is one KV write, so a device that never sleeps makes about 96 a day, against the free plan's 1,000 writes a day for the whole service. Up to 16 devices and 400 books each.
 
