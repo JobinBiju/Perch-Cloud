@@ -129,6 +129,7 @@ async function devices(req, env, home, id) {
   const cur = await env.PERCH.get(prefix + id);
   if (!cur && (await listAll(env, prefix)).length >= MAX_DEVS) return json({error: "too many devices"}, 409);
   const o = {name: str(b.name, 32) || "Perch", kind: str(b.kind, 32) || "", type: b.type === "epaper" ? "epaper" : "lcd", t: Math.floor(Date.now() / 1000)};
+  const fw = str(b.fw, 16); if (fw) o.fw = fw;   // the firmware's version, shown by the app
   if (int(b.bat, 0, 100)) o.bat = b.bat; if (b.charging) o.charging = 1; if (int(b.free, 0, Number.MAX_SAFE_INTEGER)) o.free = b.free;
   o.books = (Array.isArray(b.books) ? b.books : []).slice(0, MAX_DEV_BOOKS).filter(x => x && typeof x.f === "string" && SHELF_NAME.test(x.f)).map(x => ({f: x.f, pct: int(x.pct, -1, 100) ? x.pct : -1}));
   await env.PERCH.put(prefix + id, JSON.stringify(o));
