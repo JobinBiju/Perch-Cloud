@@ -76,8 +76,7 @@ async function shelf(req, env, home, file) {
   if (!file) {
     if (req.method !== "GET") return json({error: "method"}, 405);
     const owner = await env.PERCH.get("shelf:owner");   // owner: whether this key may write (null while nobody has yet)
-    const dirs = await shelfDirs(env, home);
-    return json({owner: owner ? owner === home : null, items: (await listAll(env, prefix)).filter(k => k.metadata).map(k => { const f = k.name.slice(prefix.length), d = !k.metadata.del && dirs[f]; return d && d.dir ? {f, ...k.metadata, dir: d.dir, dt: d.t} : d ? {f, ...k.metadata, dt: d.t} : {f, ...k.metadata}; })});
+    return json({owner: owner ? owner === home : null, items: (await listAll(env, prefix)).filter(k => k.metadata).map(k => ({f: k.name.slice(prefix.length), ...k.metadata}))});
   }
   if (!SHELF_NAME.test(file) || file.includes("..")) return json({error: "bad name"}, 400);
   const name = prefix + file;
@@ -92,7 +91,6 @@ async function shelf(req, env, home, file) {
   if (req.method === "DELETE") {   // a book goes with its sidecars; what is left is a note for the devices to delete theirs
     const stem = file.replace(/\.[a-z]+$/, ""), names = file.endsWith(".txt") ? EXTS.map(e => stem + "." + e) : [file];
     const have = await listAll(env, prefix + stem + ".");   // a .txt the shelf never held is noted as removed too: a book only the devices hold
-    if (file.endsWith(".txt")) await setShelfDir(env, home, file, null, now);
     await Promise.all(names.map(async n => { const k = have.find(k => k.name === prefix + n), m = k && k.metadata || (n === file && n.endsWith(".txt") ? {t: 0} : null); if (m && !m.del) await env.PERCH.put(prefix + n, "", {metadata: {del: 1, t: Math.max(now, m.t + 1)}, expirationTtl: TOMB_DAYS * 86400}); }));
     return json({removed: true});
   }
@@ -107,25 +105,20 @@ async function shelf(req, env, home, file) {
     const head = new TextDecoder().decode(body.slice(0, 400)), m = /^\x02([^\n]*)\n([^\n]*)\n/.exec(head);
     if (m) { meta.title = m[1].slice(0, 120); meta.author = m[2].slice(0, 80); }
   }
-  const q = new URL(req.url).searchParams; let dir;
-  if (q.has("dir") && file.endsWith(".txt")) { dir = cleanDir(q.get("dir")); if (dir === null) return json({error: "a folder name is up to 32 characters, without slashes"}, 400); }
+  // a folder: named with ?dir= as the file goes up, else the one this file had, else its book's
+  const q = new URL(req.url).searchParams, txt = keys.find(k => k.name === prefix + file.replace(/\.[a-z]+$/, ".txt"));
+  let dir = old && old.metadata && !old.metadata.del && old.metadata.dir || txt && txt.metadata && !txt.metadata.del && txt.metadata.dir || "";
+  if (q.has("dir")) { dir = cleanDir(q.get("dir")); if (dir === null) return json({error: BAD_DIR}, 400); }
+  if (dir) meta.dir = dir;
   if (!owner) await env.PERCH.put("shelf:owner", home);
   await env.PERCH.put(name, body, {metadata: meta});
-  if (dir !== undefined) { const d = await setShelfDir(env, home, file, dir, now); return json(d.dir ? {stored: true, f: file, ...meta, dir: d.dir, dt: d.t} : {stored: true, f: file, ...meta, dt: d.t}); }
   return json({stored: true, f: file, ...meta});
 }
-// ---- folders: a book on the shelf may sit in one (books/<dir>/ on a device that keeps folders). They are kept apart
-// from the files, in one small value, because a KV key's metadata cannot change without writing its megabytes again.
-// {file: {dir, t}}: dir "" is "no folder", kept with its time so that a move out of a folder reaches the devices too.
-const cleanDir = v => { const d = String(v ?? "").trim(); return [...d].length > 32 || /[\/\\\u0000-\u001f\u007f]/.test(d) || d.startsWith(".") ? null : d; };
-async function shelfDirs(env, home) { try { return JSON.parse((await env.PERCH.get(home + ":dirs")) || "{}") || {}; } catch (e) { return {}; } }
-async function setShelfDir(env, home, file, dir, now) {   // dir null: the book is gone, forget it
-  const all = await shelfDirs(env, home), cur = all[file];
-  if (dir === null) { if (!cur) return {}; delete all[file]; }
-  else { if (cur && cur.dir === dir) return cur; if (!cur && !dir) return {dir: "", t: 0}; all[file] = {dir, t: Math.max(now, cur ? cur.t + 1 : 0)}; }
-  await env.PERCH.put(home + ":dirs", JSON.stringify(all));
-  return all[file] || {};
-}
+// ---- folders: a book on the shelf may sit in one (books/<dir>/ on a device that keeps folders). The name is in the
+// metadata of the book's text and of each sidecar, and a move gives every one of them a new t, since a device acts
+// only on an item whose t is new to it. KV cannot change metadata alone, so a move writes each file again.
+const BAD_DIR = "a folder name is up to 32 bytes, without slashes or dots at its start";
+const cleanDir = v => { const d = String(v ?? "").trim(); return new TextEncoder().encode(d).length > 32 || /[\/\\\u0000-\u001f\u007f]/.test(d) || d.startsWith(".") || d.includes("..") ? null : d; };
 // PUT /v1/shelf/<book.txt>/dir {"dir": "Name"}: file a book under a folder, or under none with ""
 async function shelfDir(req, env, home, file) {
   if (req.method !== "PUT") return json({error: "method"}, 405);
@@ -133,51 +126,22 @@ async function shelfDir(req, env, home, file) {
   if (owner && owner !== home) return json({error: "this shelf belongs to another home"}, 403);
   let b; try { b = await req.json(); } catch (e) { return json({error: "bad json"}, 400); }
   const dir = typeof b?.dir === "string" ? cleanDir(b.dir) : null;
-  if (dir === null) return json({error: "a folder name is up to 32 characters, without slashes"}, 400);
-  const cur = (await listAll(env, home + ":shelf:" + file)).find(k => k.name === home + ":shelf:" + file);
-  if (!cur || !cur.metadata || cur.metadata.del) return json({error: "not on the shelf"}, 404);
-  const d = await setShelfDir(env, home, file, dir, Math.floor(Date.now() / 1000));
-  return json({stored: true, f: file, dir: d.dir || "", dt: d.t || 0});
-}
-// ---- what each device last said about itself, so the portal can list devices it cannot reach
-async function devices(req, env, home, id) {
-  const prefix = home + ":dev:";
-  if (!id) {
-    if (req.method !== "GET") return json({error: "method"}, 405);
-    const keys = await listAll(env, prefix), out = [];
-    await Promise.all(keys.map(async k => { try {
-      const v = JSON.parse(await env.PERCH.get(k.name)), id = k.name.slice(prefix.length);
-      if (!v) return;
-      const want = await env.PERCH.get(home + ":rename:" + id);   // a name the app gave that the device has not taken yet
-      out.push(want && want !== v.name ? {id, ...v, rename: want} : {id, ...v});
-    } catch (e) {} }));
-    return json({items: out.sort((a, b) => a.id < b.id ? -1 : 1)});
+  if (dir === null) return json({error: BAD_DIR}, 400);
+  const prefix = home + ":shelf:", stem = file.replace(/\.txt$/, ""), now = Math.floor(Date.now() / 1000);
+  const have = (await listAll(env, prefix + stem + ".")).filter(k => k.metadata && !k.metadata.del && EXTS.some(e => k.name === prefix + stem + "." + e));
+  if (!have.some(k => k.name === prefix + file)) return json({error: "not on the shelf"}, 404);
+  const items = [];
+  for (const k of have) {   // one at a time: each is read whole and written back
+    const m = {...k.metadata};
+    if ((m.dir || "") !== dir) {
+      const v = await env.PERCH.get(k.name, "arrayBuffer"); if (!v) continue;
+      if (dir) m.dir = dir; else delete m.dir;
+      m.t = Math.max(now, m.t + 1);
+      await env.PERCH.put(k.name, v, {metadata: m});
+    }
+    items.push({f: k.name.slice(prefix.length), ...m});
   }
-  if (req.method === "DELETE") { await env.PERCH.delete(prefix + id); return json({removed: true}); }
-  if (req.method !== "PUT") return json({error: "method"}, 405);
-  let b; try { b = await req.json(); } catch (e) { return json({error: "bad json"}, 400); }
-  if (!b || typeof b !== "object") return json({error: "bad report"}, 400);
-  const cur = await env.PERCH.get(prefix + id);
-  if (!cur && (await listAll(env, prefix)).length >= MAX_DEVS) return json({error: "too many devices"}, 409);
-  const o = {name: str(b.name, 32) || "Perch", kind: str(b.kind, 32) || "", type: b.type === "epaper" ? "epaper" : "lcd", t: Math.floor(Date.now() / 1000)};
-  const fw = str(b.fw, 16); if (fw) o.fw = fw;   // the firmware's version, shown by the app
-  if (int(b.bat, 0, 100)) o.bat = b.bat; if (b.charging) o.charging = 1; if (int(b.free, 0, Number.MAX_SAFE_INTEGER)) o.free = b.free;
-  o.books = (Array.isArray(b.books) ? b.books : []).slice(0, MAX_DEV_BOOKS).filter(x => x && typeof x.f === "string" && SHELF_NAME.test(x.f)).map(x => ({f: x.f, pct: int(x.pct, -1, 100) ? x.pct : -1}));
-  await env.PERCH.put(prefix + id, JSON.stringify(o));
-  const want = await env.PERCH.get(home + ":rename:" + id);
-  if (want && want === o.name) { await env.PERCH.delete(home + ":rename:" + id); return json({stored: true}); }   // taken
-  return json(want ? {stored: true, rename: want} : {stored: true});
-}
-
-// PUT /v1/dev/<id>/name {"name": "..."}: the app renames a device; the device takes it from its next report's answer
-async function rename(req, env, home, id) {
-  if (req.method !== "PUT") return json({error: "method"}, 405);
-  let b; try { b = await req.json(); } catch (e) { return json({error: "bad json"}, 400); }
-  const name = typeof b?.name === "string" ? b.name.trim() : "";
-  if (!name || [...name].length > 32 || /[\u0000-\u001f\u007f]/.test(name)) return json({error: "a name is 1 to 32 characters"}, 400);
-  if (!(await env.PERCH.get(home + ":dev:" + id))) return json({error: "no such device"}, 404);
-  await env.PERCH.put(home + ":rename:" + id, name);
-  return json({stored: true, rename: name});
+  return json({stored: true, dir, items});
 }
 
 export default {

@@ -130,7 +130,9 @@ Only one home may write to the shelf: the first to upload a file. Another home's
 
 #### Folders
 
-A book on the shelf may sit in a folder. `PUT /v1/shelf/<book.txt>?dir=<name>` files it as it is uploaded, and `PUT /v1/shelf/<book.txt>/dir` with `{"dir": "Name"}` moves a book already there (`""` takes it out of its folder). A name is up to 32 characters, without slashes, and does not start with a dot. In `GET /v1/shelf` a `.txt` item then carries `dir` (left out when it is in no folder) and `dt`, the time of that change. A move changes `dt` and not `t`, so nothing is downloaded again: a device that keeps folders compares `dir` at each check and moves the book and its sidecars to `books/<dir>/`. A device that does not may ignore both.
+A book on the shelf may sit in a folder. `PUT /v1/shelf/<file>?dir=<name>` files a file as it is uploaded; without `dir` an upload keeps the folder the file had, or takes its book's. `PUT /v1/shelf/<book.txt>/dir` with `{"dir": "Name"}` moves a book already there, and `""` takes it out of its folder; the answer is `{"stored": true, "dir", "items": [...]}` with the book's items as they now are. A name is up to 32 bytes of UTF-8, without `/`, `\\` or `..`, and does not start with a dot.
+
+In `GET /v1/shelf` the book's `.txt` and each of its sidecars then carry `dir` (left out when in no folder). A move gives every one of them a new `t`, because a device acts only on an item whose `t` is new to it. A device that keeps folders takes a book's folder from its `.txt` item, files the book and its sidecars under `books/<dir>/`, and moves a file it already has in the same size instead of fetching it again. A device that keeps no folders may ignore `dir`; it will fetch a moved book once more unless it makes the same size check.
 
 ### Manga
 
