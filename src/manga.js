@@ -124,6 +124,7 @@ async function clearChapter(env, home, series, c) {
 async function clearImport(env, home, series) {
   for (const k of await keysOf(env, home + ":mi:" + series + ":")) await clearChapter(env, home, series, k.name.slice(k.name.lastIndexOf(":") + 1));
   await remove(env, home + ":mic:" + series);
+  await remove(env, home + ":mio:" + series);
 }
 // whether every page 1..pages of a chapter is stored; the chapter's "done" follows it
 async function settle(env, home, series, c, meta) {
@@ -132,6 +133,21 @@ async function settle(env, home, series, c, meta) {
   if ((meta.done || 0) !== done) { if (done) meta.done = 1; else delete meta.done; await store(env, home + ":mi:" + series + ":" + c, "", {metadata: meta}); }
   return meta;
 }
+// The reading order of a series' chapters: {chapter: number}, one small value a series, so that sorting a whole series
+// costs one write. A chapter without a number here is placed by its chapter number.
+const orderOf = async (env, home, series) => { try { const v = JSON.parse((await env.PERCH.get(home + ":mio:" + series)) || "{}"); return v && typeof v === "object" && !Array.isArray(v) ? v : {}; } catch (e) { return {}; } };
+// PUT /v1/manga/import/<series>/order {"chapters": ["<c>", ...]}: the whole order at once, the first to be read first
+async function importOrder(req, env, home, series) {
+  if (req.method !== "PUT") return json({error: "method"}, 405);
+  const s = await seriesOf(env, home, series);
+  if (!s || s.del || s.src !== "file") return json({error: "no such imported series"}, 404);
+  let b; try { b = await req.json(); } catch (e) { return json({error: "bad json"}, 400); }
+  const list = b && b.chapters;
+  if (!Array.isArray(list) || list.length > MAX_IMPORT_CHAPTERS || list.some(c => !UUID.test(String(c))) || new Set(list).size !== list.length) return json({error: "chapters is a list of chapter ids, each once"}, 400);
+  const map = {}; list.forEach((c, i) => { map[c] = i + 1; });
+  await store(env, home + ":mio:" + series, JSON.stringify(map));
+  return json({stored: true, chapters: list.length});
+}
 async function importChapter(req, env, home, series, c) {
   const key = home + ":mi:" + series + ":" + c, cur = (await env.PERCH.getWithMetadata(key)).metadata;
   if (req.method === "DELETE") { await clearChapter(env, home, series, c); return json({removed: true}); }
@@ -139,13 +155,25 @@ async function importChapter(req, env, home, series, c) {
   const s = await seriesOf(env, home, series);
   if (!s || s.del || s.src !== "file") return json({error: "no such imported series"}, 404);
   let b; try { b = await req.json(); } catch (e) { return json({error: "bad json"}, 400); }
+  let order;   // its place in the reading order: a whole number, or null to go back to the chapter number
+  if (b && b.order !== undefined) {
+    if (b.order !== null && !num(b.order, 0, 1000000)) return json({error: "order is a whole number from 0 to 1000000, or null"}, 400);
+    const map = await orderOf(env, home, series), was = map[c];
+    if (b.order === null) delete map[c]; else map[c] = b.order;
+    if (was !== map[c] && (cur || b.pages !== undefined)) await store(env, home + ":mio:" + series, JSON.stringify(map));
+    order = map[c];
+    if (b.pages === undefined) {   // the order alone: nothing else about the chapter changes
+      if (!cur) return json({error: "no such chapter"}, 404);
+      return json({stored: true, c, n: cur.n, title: cur.title, pages: cur.pages, t: cur.t, done: cur.done ? 1 : 0, ...(order !== undefined ? {order} : {})});
+    }
+  } else order = (await orderOf(env, home, series))[c];
   if (!b || !num(b.pages, 1, MAX_PAGES)) return json({error: "pages is 1 to " + MAX_PAGES}, 400);
   if (!cur && (await keysOf(env, home + ":mi:" + series + ":")).length >= MAX_IMPORT_CHAPTERS) return json({error: "too many chapters"}, 409);
   const meta = {n: latin(b.n, 12), title: latin(b.title, 80), pages: b.pages, t: cur ? cur.t : Math.floor(Date.now() / 1000)};
   if (cur && cur.done) meta.done = 1;
   if (!cur || cur.n !== meta.n || cur.title !== meta.title || cur.pages !== meta.pages) await store(env, key, "", {metadata: meta});
   const now = await settle(env, home, series, c, meta);   // sent again after the last page, this is what makes a chapter show
-  return json({stored: true, c, n: now.n, title: now.title, pages: now.pages, t: now.t, done: now.done ? 1 : 0});
+  return json({stored: true, c, n: now.n, title: now.title, pages: now.pages, t: now.t, done: now.done ? 1 : 0, ...(order !== undefined ? {order} : {})});
 }
 async function importPage(req, env, home, series, c, i) {
   if (req.method !== "PUT") return json({error: "method"}, 405);
@@ -172,8 +200,15 @@ async function importCover(req, env, home, series) {
   return json({stored: true, size: body.byteLength});
 }
 const own = bytes => new Response(bytes, {headers: {"content-type": "image/jpeg", "content-length": String(bytes.byteLength), "cache-control": "private, max-age=86400", ...CORS}});
-const importedChapters = async (env, home, series) => (await keysOf(env, home + ":mi:" + series + ":")).filter(k => k.metadata && k.metadata.done)
-  .map(k => ({c: k.name.slice(k.name.lastIndexOf(":") + 1), n: k.metadata.n, title: k.metadata.title, pages: k.metadata.pages, t: k.metadata.t})).sort((a, b) => b.t - a.t || (a.c < b.c ? -1 : 1));
+// The whole chapters of an imported series, the LAST to be read first, as MangaDex's lists are (newest chapter on top).
+// A chapter's place is its order number when it has one, else its chapter number read as a number ("2" before "10",
+// "12.5" between 12 and 13); chapters with neither come after those, newest import first.
+async function importedChapters(env, home, series) {
+  const [keys, map] = await Promise.all([keysOf(env, home + ":mi:" + series + ":"), orderOf(env, home, series)]);
+  const place = x => x.order !== undefined ? x.order : /^\d+(\.\d+)?$/.test(x.n) ? parseFloat(x.n) : null;
+  return keys.filter(k => k.metadata && k.metadata.done).map(k => { const c = k.name.slice(k.name.lastIndexOf(":") + 1), o = map[c]; return {c, n: k.metadata.n, title: k.metadata.title, pages: k.metadata.pages, t: k.metadata.t, ...(o !== undefined ? {order: o} : {})}; })
+    .sort((a, b) => { const x = place(a), y = place(b); return x !== null && y !== null ? y - x || b.t - a.t || (a.c < b.c ? -1 : 1) : x !== null ? -1 : y !== null ? 1 : b.t - a.t || (a.c < b.c ? -1 : 1); });
+}
 async function importedCover(env, home, series) {   // the cover sent, else the first page of the newest chapter
   let v = await env.PERCH.get(home + ":mic:" + series, "arrayBuffer");
   if (!v) { const ch = (await importedChapters(env, home, series))[0]; if (ch) v = await env.PERCH.get(home + ":mip:" + ch.c + ":1", "arrayBuffer"); }
@@ -336,11 +371,13 @@ export async function manga(req, env, home, url, ctx) {
     if (p === "/v1/manga/progress") return req.method === "GET" ? await progress(env, home) : json({error: "method"}, 405);
     let m = /^\/v1\/manga\/([0-9a-f-]{36})\/session$/.exec(p);
     if (m) return UUID.test(m[1]) ? await session(req, env, home, m[1]) : json({error: "bad id"}, 400);
-    m = /^\/v1\/manga\/import\/([0-9a-f-]{36})(?:\/(cover|[0-9a-f-]{36})(?:\/(\d{1,3}))?)?$/.exec(p);
+    m = /^\/v1\/manga\/import\/([0-9a-f-]{36})(?:\/(cover|order|[0-9a-f-]{36})(?:\/(\d{1,3}))?)?$/.exec(p);
     if (m) {
-      if (!UUID.test(m[1]) || m[2] && m[2] !== "cover" && !UUID.test(m[2]) || m[2] === "cover" && m[3]) return json({error: "bad id"}, 400);
+      const word = m[2] === "cover" || m[2] === "order";
+      if (!UUID.test(m[1]) || m[2] && !word && !UUID.test(m[2]) || word && m[3]) return json({error: "bad id"}, 400);
       if (!m[2]) return await follows(req, env, home, m[1], true);
       if (m[2] === "cover") return await importCover(req, env, home, m[1]);
+      if (m[2] === "order") return await importOrder(req, env, home, m[1]);
       return m[3] ? await importPage(req, env, home, m[1], m[2], +m[3]) : await importChapter(req, env, home, m[1], m[2]);
     }
     m = /^\/v1\/manga\/([0-9a-f-]{36})\/chapters$/.exec(p);

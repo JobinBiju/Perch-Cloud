@@ -167,11 +167,14 @@ Chapters are the newest 20 in English that have pages here: chapters MangaDex on
 | `DELETE /v1/manga/import/<series>` | remove it with its chapters and pages; a tombstone is left, as for an unfollow |
 | `PUT /v1/manga/import/<series>/<chapter>` with `{"n", "title", "pages"}` | a chapter's facts (`pages` 1 to 500); `DELETE` removes the chapter |
 | `PUT /v1/manga/import/<series>/<chapter>/<i>` | page `i` (from 1): the JPEG's bytes, at most 2 MB |
+| `PUT /v1/manga/import/<series>/order` with `{"chapters": ["<c>", ...]}` | the whole reading order in one write, the first to be read first |
 | `PUT /v1/manga/import/<series>/cover` | a JPEG cover; without one the cover is page 1 of the newest chapter |
 
 In `GET /v1/manga` an imported series is `{"id", "title", "t", "src": "file"}`, still flat. `chapters`, `page` and `cover` answer for it as for any series, in the same shapes, but a page and the cover come back as the JPEG that was sent (`image/jpeg`, with a `Content-Length`; `bits` and `z` are ignored), with no conversion spent. Search never lists it. Only the home that imported a series can read it.
 
 A chapter is listed only when every page from 1 to `pages` is stored, so a device never takes half of one. Send the chapter's facts first, then the pages; each answer carries `done`. The chapter is checked when its last page arrives, and whenever its facts are sent again, so after the pages send the facts once more and repeat that after a few seconds while the answer says `"done": 0` (KV's listing can lag behind a write by up to a minute). Up to 400 chapters a series.
+
+An imported series' chapters are listed with the last to be read first, as MangaDex's are (the newest chapter on top). A chapter's place is its `order` when it has one, else its number `n` read as a number (`"2"` before `"10"`, `"12.5"` between 12 and 13); chapters with neither follow, newest import first. `order` is a whole number from 0 to 1,000,000: a lower one is read earlier. `PUT /v1/manga/import/<series>/<chapter>` with only `{"order": 7}` sets one chapter's (and `{"order": null}` takes it away) without touching anything else; `.../order` sets every listed chapter's to its position in the list, from 1, and forgets the rest. A chapter that has one carries `order` in the list. Either way a reorder is one KV write.
 
 Every page is one KV write, and so is every page deleted. Workers KV's free plan allows 1,000 writes a day for the whole service, about fifty chapters' worth with nothing else going on. When they are used up the answer is `429` with `{"error": "the service's storage writes for today are used up; ..."}` and a `Retry-After`; send the rest after midnight UTC. A delete cut short the same way has already left its tombstone, so the devices drop the series at once; send the delete again later to clear the rest. Pages also count against KV's 1 GB.
 
