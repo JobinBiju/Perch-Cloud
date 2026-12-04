@@ -147,10 +147,15 @@ Series a home follows on [MangaDex](https://mangadex.org), for a device that rea
 | `GET /v1/manga/<id>/chapters` | `{"items": [{"c", "n", "title", "pages", "t"}]}` |
 | `GET /v1/manga/cover/<id>` | the cover, as a grey picture (below); `?f=jpg` gives a JPEG for a browser |
 | `GET /v1/manga/page/<c>/<i>` | page `i` (from 1) of chapter `c`, as a grey picture |
+| `POST /v1/manga/<id>/session` | a sitting: `{}` |
+| `GET /v1/manga/sessions?limit=50` | `{"items": [{"id", "title", "c", "n", "from", "to", "pages", "done", "start", "end", "dev"}]}`, newest first |
+| `GET /v1/manga/progress` | `{"<series id>": {"c", "n", "page", "pages", "done", "t", "dev"}}` |
 
 `<id>` is the series' MangaDex UUID. `t` only grows for an id, and an unfollow leaves a tombstone for 180 days, as on the shelf. Up to 64 series. Titles are English where MangaDex has one, else the romanised Japanese, and keep Latin letters only, because the devices' fonts have nothing else; a `PUT` whose title has none is refused. In a search result `status` is MangaDex's (`ongoing`, `completed`, ...), `latest` its last chapter number when it knows one, and `cover` a path on this service, or `""`.
 
 Chapters are the newest 20 in English that have pages here: chapters MangaDex only links to elsewhere are left out, and where a chapter number was uploaded more than once the newest upload is the one listed. `c` is the chapter's UUID, `n` its number as text (`"12.5"`, or `""` for a one-shot), `t` when it was published, in epoch seconds. Search and chapter answers are kept at the edge for ten minutes. When MangaDex asks for a pause the answer is `429` with `Retry-After`; wait that long.
+
+**Reading.** A device posts what was read in one sitting: `{"c", "n", "from", "to", "pages", "done", "start", "end", "dev"}`, with `c` the chapter's UUID, `n` its number, `from` and `to` pages counted from 1 (neither above `pages`), `done` 0 or 1, `start` and `end` in epoch seconds, `dev` the device's id or `""`. The answer is `200 {}`; a `4xx` means the body will never be accepted, so a device drops it, and tries again after anything else. A sitting sent twice is kept once. The last 200 of a home are kept. `sessions` lists them with each series' title (as followed now, else as it was when read), and `progress` gives each series' latest sitting: `page` is its `to` and `t` its `end`. `GET /v1/manga` stays flat and carries none of this.
 
 **Pictures.** MangaDex's pages are progressive JPEGs, which a small device's decoder refuses, and Cloudflare Images cannot write a baseline one through a Worker's binding. So a page (at most 800 pixels wide) and a cover (256) go out as grey pixels that are drawn as they are:
 

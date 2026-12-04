@@ -7,6 +7,7 @@
 //   GET /v1/manga/cover/<id>         the series' cover, for the device
 //   GET /v1/manga/<id>/chapters      the newest 20 English chapters that have pages: {items: [{c, n, title, pages, t}]}
 //   GET /v1/manga/page/<c>/<i>       page i (from 1) of chapter c, for the device
+//   POST /v1/manga/<id>/session      what a device read in one sitting; GET /v1/manga/sessions and /v1/manga/progress show it
 const API = "https://api.mangadex.org";
 let UA = "PerchSync/1";   // MangaDex asks for an honest User-Agent; set MANGA_UA in wrangler.toml [vars] to add a contact address of your own
 const CORS = {"access-control-allow-origin": "*", "access-control-allow-methods": "GET, PUT, POST, DELETE, OPTIONS", "access-control-allow-headers": "authorization, content-type"};
@@ -86,6 +87,38 @@ async function chapters(id, ctx) {
     }
     return json({items});
   });
+}
+
+// ---- reading: a device says what was read in one sitting, and the app and the portal show it. One value a home, the
+// last 200 sittings, newest first; a sitting sent twice (the device tries again after a failure) is kept once.
+const MAX_SESSIONS = 200, num = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+const sittings = async (env, home) => { try { const v = JSON.parse((await env.PERCH.get(home + ":msessions")) || "[]"); return Array.isArray(v) ? v : []; } catch (e) { return []; } };
+async function session(req, env, home, id) {
+  if (req.method !== "POST") return json({error: "method"}, 405);
+  let b; try { b = await req.json(); } catch (e) { return json({error: "bad json"}, 400); }
+  if (!b || typeof b !== "object" || !UUID.test(String(b.c || "")) || !num(b.pages, 1, 5000) || !num(b.from, 1, b.pages) || !num(b.to, 1, b.pages)
+    || !num(b.start, 1600000000, 4102444800) || !num(b.end, b.start, 4102444800)) return json({error: "bad session"}, 400);
+  const it = {id, c: b.c, n: latin(b.n, 12), from: b.from, to: b.to, pages: b.pages, done: b.done ? 1 : 0, start: b.start, end: b.end, dev: String(b.dev || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 32)};
+  const all = await sittings(env, home);
+  if (all.some(x => x.id === id && x.c === it.c && x.start === it.start && x.dev === it.dev)) return json({});
+  const f = (await env.PERCH.getWithMetadata(home + ":manga:" + id)).metadata; if (f && f.title) it.title = f.title;   // kept with it, should the series be unfollowed later
+  all.push(it); all.sort((x, y) => y.end - x.end);
+  await env.PERCH.put(home + ":msessions", JSON.stringify(all.slice(0, MAX_SESSIONS)));
+  return json({});
+}
+async function titles(env, home) {
+  const prefix = home + ":manga:", out = {}; let cursor;
+  do { const l = await env.PERCH.list({prefix, cursor}); for (const k of l.keys) if (k.metadata && k.metadata.title) out[k.name.slice(prefix.length)] = k.metadata.title; cursor = l.list_complete ? null : l.cursor; } while (cursor);
+  return out;
+}
+async function sessions(env, home, url) {
+  const limit = Math.min(MAX_SESSIONS, Math.max(1, parseInt(url.searchParams.get("limit"), 10) || 50)), [all, now] = await Promise.all([sittings(env, home), titles(env, home)]);
+  return json({items: all.slice(0, limit).map(x => ({id: x.id, title: now[x.id] || x.title || "", c: x.c, n: x.n, from: x.from, to: x.to, pages: x.pages, done: x.done, start: x.start, end: x.end, dev: x.dev}))});
+}
+async function progress(env, home) {   // where each series was left: its latest sitting
+  const out = {};
+  for (const x of await sittings(env, home)) if (!out[x.id]) out[x.id] = {c: x.c, n: x.n, page: x.to, pages: x.pages, done: x.done, t: x.end, dev: x.dev};
+  return json(out);
 }
 
 // ---- pictures. The Images binding cannot write a baseline JPEG (its JPEGs are progressive, which the device's decoder
@@ -178,7 +211,11 @@ export async function manga(req, env, home, url, ctx) {
   try {
     if (p === "/v1/manga") return await follows(req, env, home, "");
     if (p === "/v1/manga/search") return req.method === "GET" ? await search(url, ctx) : json({error: "method"}, 405);
-    let m = /^\/v1\/manga\/([0-9a-f-]{36})\/chapters$/.exec(p);
+    if (p === "/v1/manga/sessions") return req.method === "GET" ? await sessions(env, home, url) : json({error: "method"}, 405);
+    if (p === "/v1/manga/progress") return req.method === "GET" ? await progress(env, home) : json({error: "method"}, 405);
+    let m = /^\/v1\/manga\/([0-9a-f-]{36})\/session$/.exec(p);
+    if (m) return UUID.test(m[1]) ? await session(req, env, home, m[1]) : json({error: "bad id"}, 400);
+    m = /^\/v1\/manga\/([0-9a-f-]{36})\/chapters$/.exec(p);
     if (m) return !UUID.test(m[1]) ? json({error: "bad id"}, 400) : req.method === "GET" ? await chapters(m[1], ctx) : json({error: "method"}, 405);
     m = /^\/v1\/manga\/cover\/([0-9a-f-]{36})$/.exec(p);
     if (m) return !UUID.test(m[1]) ? json({error: "bad id"}, 400) : req.method === "GET" ? await cover(env, m[1], url, ctx) : json({error: "method"}, 405);
