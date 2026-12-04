@@ -144,6 +144,47 @@ async function shelfDir(req, env, home, file) {
   return json({stored: true, dir, items});
 }
 
+// ---- what each device last said about itself, so the portal can list devices it cannot reach
+async function devices(req, env, home, id) {
+  const prefix = home + ":dev:";
+  if (!id) {
+    if (req.method !== "GET") return json({error: "method"}, 405);
+    const keys = await listAll(env, prefix), out = [];
+    await Promise.all(keys.map(async k => { try {
+      const v = JSON.parse(await env.PERCH.get(k.name)), id = k.name.slice(prefix.length);
+      if (!v) return;
+      const want = await env.PERCH.get(home + ":rename:" + id);   // a name the app gave that the device has not taken yet
+      out.push(want && want !== v.name ? {id, ...v, rename: want} : {id, ...v});
+    } catch (e) {} }));
+    return json({items: out.sort((a, b) => a.id < b.id ? -1 : 1)});
+  }
+  if (req.method === "DELETE") { await env.PERCH.delete(prefix + id); return json({removed: true}); }
+  if (req.method !== "PUT") return json({error: "method"}, 405);
+  let b; try { b = await req.json(); } catch (e) { return json({error: "bad json"}, 400); }
+  if (!b || typeof b !== "object") return json({error: "bad report"}, 400);
+  const cur = await env.PERCH.get(prefix + id);
+  if (!cur && (await listAll(env, prefix)).length >= MAX_DEVS) return json({error: "too many devices"}, 409);
+  const o = {name: str(b.name, 32) || "Perch", kind: str(b.kind, 32) || "", type: b.type === "epaper" ? "epaper" : "lcd", t: Math.floor(Date.now() / 1000)};
+  const fw = str(b.fw, 16); if (fw) o.fw = fw;   // the firmware's version, shown by the app
+  if (int(b.bat, 0, 100)) o.bat = b.bat; if (b.charging) o.charging = 1; if (int(b.free, 0, Number.MAX_SAFE_INTEGER)) o.free = b.free;
+  o.books = (Array.isArray(b.books) ? b.books : []).slice(0, MAX_DEV_BOOKS).filter(x => x && typeof x.f === "string" && SHELF_NAME.test(x.f)).map(x => ({f: x.f, pct: int(x.pct, -1, 100) ? x.pct : -1}));
+  await env.PERCH.put(prefix + id, JSON.stringify(o));
+  const want = await env.PERCH.get(home + ":rename:" + id);
+  if (want && want === o.name) { await env.PERCH.delete(home + ":rename:" + id); return json({stored: true}); }   // taken
+  return json(want ? {stored: true, rename: want} : {stored: true});
+}
+
+// PUT /v1/dev/<id>/name {"name": "..."}: the app renames a device; the device takes it from its next report's answer
+async function rename(req, env, home, id) {
+  if (req.method !== "PUT") return json({error: "method"}, 405);
+  let b; try { b = await req.json(); } catch (e) { return json({error: "bad json"}, 400); }
+  const name = typeof b?.name === "string" ? b.name.trim() : "";
+  if (!name || [...name].length > 32 || /[\u0000-\u001f\u007f]/.test(name)) return json({error: "a name is 1 to 32 characters"}, 400);
+  if (!(await env.PERCH.get(home + ":dev:" + id))) return json({error: "no such device"}, 404);
+  await env.PERCH.put(home + ":rename:" + id, name);
+  return json({stored: true, rename: name});
+}
+
 export default {
   async fetch(req, env, ctx) {
     if (req.method === "OPTIONS") return new Response(null, {status: 204, headers: CORS});
