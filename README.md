@@ -157,6 +157,22 @@ Chapters are the newest 20 in English that have pages here: chapters MangaDex on
 
 **Reading.** A device posts what was read in one sitting: `{"c", "n", "from", "to", "pages", "done", "start", "end", "dev"}`, with `c` the chapter's UUID, `n` its number, `from` and `to` pages counted from 1 (neither above `pages`), `done` 0 or 1, `start` and `end` in epoch seconds, `dev` the device's id or `""`. The answer is `200 {}`; a `4xx` means the body will never be accepted, so a device drops it, and tries again after anything else. A sitting sent twice is kept once. The last 200 of a home are kept. `sessions` lists them with each series' title (as followed now, else as it was when read), and `progress` gives each series' latest sitting: `page` is its `to` and `t` its `end`. `GET /v1/manga` stays flat and carries none of this.
 
+**Your own files.** The portal can import a CBZ or ZIP: it unzips it in the browser and sends each page as a grey baseline JPEG (at most 800 pixels wide), which a device reads as it is. An imported series sits beside the followed ones.
+
+| Request | |
+|---|---|
+| `PUT /v1/manga/import/<series>` with `{"title"}` | make or rename an imported series; `<series>` is a UUID the portal makes up |
+| `DELETE /v1/manga/import/<series>` | remove it with its chapters and pages; a tombstone is left, as for an unfollow |
+| `PUT /v1/manga/import/<series>/<chapter>` with `{"n", "title", "pages"}` | a chapter's facts (`pages` 1 to 500); `DELETE` removes the chapter |
+| `PUT /v1/manga/import/<series>/<chapter>/<i>` | page `i` (from 1): the JPEG's bytes, at most 2 MB |
+| `PUT /v1/manga/import/<series>/cover` | a JPEG cover; without one the cover is page 1 of the newest chapter |
+
+In `GET /v1/manga` an imported series is `{"id", "title", "t", "src": "file"}`, still flat. `chapters`, `page` and `cover` answer for it as for any series, in the same shapes, but a page and the cover come back as the JPEG that was sent (`image/jpeg`, with a `Content-Length`; `bits` and `z` are ignored), with no conversion spent. Search never lists it. Only the home that imported a series can read it.
+
+A chapter is listed only when every page from 1 to `pages` is stored, so a device never takes half of one. Send the chapter's facts first, then the pages; each answer carries `done`. The chapter is checked when its last page arrives, and whenever its facts are sent again, so after the pages send the facts once more and repeat that after a few seconds while the answer says `"done": 0` (KV's listing can lag behind a write by up to a minute). Up to 400 chapters a series.
+
+Every page is one KV write, and so is every page deleted. Workers KV's free plan allows 1,000 writes a day for the whole service, about fifty chapters' worth with nothing else going on. When they are used up the answer is `429` with `{"error": "the service's storage writes for today are used up; ..."}` and a `Retry-After`; send the rest after midnight UTC. A delete cut short the same way has already left its tombstone, so the devices drop the series at once; send the delete again later to clear the rest. Pages also count against KV's 1 GB.
+
 **Pictures.** MangaDex's pages are progressive JPEGs, which a small device's decoder refuses, and Cloudflare Images cannot write a baseline one through a Worker's binding. So a page (at most 800 pixels wide) and a cover (256) go out as grey pixels that are drawn as they are:
 
 | Bytes | |

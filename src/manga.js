@@ -7,6 +7,7 @@
 //   GET /v1/manga/cover/<id>         the series' cover, for the device
 //   GET /v1/manga/<id>/chapters      the newest 20 English chapters that have pages: {items: [{c, n, title, pages, t}]}
 //   GET /v1/manga/page/<c>/<i>       page i (from 1) of chapter c, for the device
+//   PUT /v1/manga/import/...         the owner's own files as a series: see "imported series" below
 //   POST /v1/manga/<id>/session      what a device read in one sitting; GET /v1/manga/sessions and /v1/manga/progress show it
 const API = "https://api.mangadex.org";
 let UA = "PerchSync/1";   // MangaDex asks for an honest User-Agent; set MANGA_UA in wrangler.toml [vars] to add a contact address of your own
@@ -38,7 +39,7 @@ async function cached(ctx, key, seconds, make) {
   return res;
 }
 
-async function follows(req, env, home, id) {
+async function follows(req, env, home, id, file) {
   const prefix = home + ":manga:", now = Math.floor(Date.now() / 1000);
   const list = async () => { const out = []; let cursor; do { const l = await env.PERCH.list({prefix, cursor}); out.push(...l.keys); cursor = l.list_complete ? null : l.cursor; } while (cursor); return out; };
   if (!id) {
@@ -47,17 +48,100 @@ async function follows(req, env, home, id) {
   }
   if (req.method !== "PUT" && req.method !== "DELETE") return json({error: "method"}, 405);
   const cur = (await env.PERCH.getWithMetadata(prefix + id)).metadata, t = Math.max(now, cur ? cur.t + 1 : 0);   // t only grows, so every device sees the change
-  if (req.method === "DELETE") {
-    if (cur && !cur.del) await env.PERCH.put(prefix + id, "", {metadata: {del: 1, t}, expirationTtl: TOMB_DAYS * 86400});
+  if (req.method === "DELETE") {   // the tombstone first: the devices let go of a series at once, whatever is still being cleared here
+    if (cur && !cur.del) await env.PERCH.put(prefix + id, "", {metadata: cur.src ? {del: 1, t, src: cur.src} : {del: 1, t}, expirationTtl: TOMB_DAYS * 86400});
+    if (cur && cur.src === "file") await clearImport(env, home, id);
     return json({removed: true});
   }
   let b; try { b = await req.json(); } catch (e) { return json({error: "bad json"}, 400); }
   const title = latin(b?.title, 120);
   if (!title) return json({error: "a title in Latin letters is required"}, 400);
+  const src = file ? "file" : cur && !cur.del && cur.src || "";   // an imported series stays one, however it is renamed
+  if (file && cur && !cur.del && !cur.src) return json({error: "that id is a series followed on MangaDex"}, 409);
   if (cur && !cur.del && cur.title === title) return json({stored: true, id, ...cur});
   if ((!cur || cur.del) && (await list()).filter(k => k.metadata && !k.metadata.del).length >= MAX_FOLLOWS) return json({error: "too many series"}, 409);
-  await env.PERCH.put(prefix + id, "", {metadata: {title, t}});
-  return json({stored: true, id, title, t});
+  const meta = src ? {title, t, src} : {title, t};
+  await env.PERCH.put(prefix + id, "", {metadata: meta});
+  return json({stored: true, id, ...meta});
+}
+
+// ---- imported series: the owner's own files (the portal unzips a CBZ and sends each page as a baseline JPEG the
+// device reads as it is). A series is a follow with src "file"; a chapter is <home>:mi:<series>:<chapter>, its facts in
+// the metadata; a page is <home>:mip:<chapter>:<i>, and the cover <home>:mic:<series>. A chapter is listed only once
+// every page is here ("done"), so a device never takes half of one.
+const MAX_PAGE = 2 << 20, MAX_PAGES = 500, MAX_IMPORT_CHAPTERS = 400;
+const keysOf = async (env, prefix) => { const out = []; let cursor; do { const l = await env.PERCH.list({prefix, cursor}); out.push(...l.keys); cursor = l.list_complete ? null : l.cursor; } while (cursor); return out; };
+const seriesOf = async (env, home, id) => (await env.PERCH.getWithMetadata(home + ":manga:" + id)).metadata;
+const isJpeg = b => { const d = new Uint8Array(b, 0, Math.min(2, b.byteLength)); return d[0] === 0xff && d[1] === 0xd8; };
+async function store(env, key, value, options) {   // KV's free plan allows 1,000 writes a day; past that the answer says so
+  try { await env.PERCH.put(key, value, options); }
+  catch (e) { if (/limit|quota|exceeded|429/i.test(String(e && e.message))) { const x = new Error("the service's storage writes for today are used up; try again after midnight UTC"); x.status = 429; x.retry = 3600; throw x; } throw e; }
+}
+async function remove(env, key) {
+  try { await env.PERCH.delete(key); }
+  catch (e) { if (/limit|quota|exceeded|429/i.test(String(e && e.message))) { const x = new Error("the service's storage writes for today are used up; delete it again after midnight UTC to finish"); x.status = 429; x.retry = 3600; throw x; } throw e; }
+}
+async function clearChapter(env, home, series, c) {
+  for (const k of await keysOf(env, home + ":mip:" + c + ":")) await remove(env, k.name);
+  await remove(env, home + ":mi:" + series + ":" + c);
+}
+async function clearImport(env, home, series) {
+  for (const k of await keysOf(env, home + ":mi:" + series + ":")) await clearChapter(env, home, series, k.name.slice(k.name.lastIndexOf(":") + 1));
+  await remove(env, home + ":mic:" + series);
+}
+// whether every page 1..pages of a chapter is stored; the chapter's "done" follows it
+async function settle(env, home, series, c, meta) {
+  const have = new Set((await keysOf(env, home + ":mip:" + c + ":")).map(k => +k.name.slice(k.name.lastIndexOf(":") + 1)));
+  let done = 1; for (let i = 1; i <= meta.pages; i++) if (!have.has(i)) { done = 0; break; }
+  if ((meta.done || 0) !== done) { if (done) meta.done = 1; else delete meta.done; await store(env, home + ":mi:" + series + ":" + c, "", {metadata: meta}); }
+  return meta;
+}
+async function importChapter(req, env, home, series, c) {
+  const key = home + ":mi:" + series + ":" + c, cur = (await env.PERCH.getWithMetadata(key)).metadata;
+  if (req.method === "DELETE") { await clearChapter(env, home, series, c); return json({removed: true}); }
+  if (req.method !== "PUT") return json({error: "method"}, 405);
+  const s = await seriesOf(env, home, series);
+  if (!s || s.del || s.src !== "file") return json({error: "no such imported series"}, 404);
+  let b; try { b = await req.json(); } catch (e) { return json({error: "bad json"}, 400); }
+  if (!b || !num(b.pages, 1, MAX_PAGES)) return json({error: "pages is 1 to " + MAX_PAGES}, 400);
+  if (!cur && (await keysOf(env, home + ":mi:" + series + ":")).length >= MAX_IMPORT_CHAPTERS) return json({error: "too many chapters"}, 409);
+  const meta = {n: latin(b.n, 12), title: latin(b.title, 80), pages: b.pages, t: cur ? cur.t : Math.floor(Date.now() / 1000)};
+  if (cur && cur.done) meta.done = 1;
+  if (!cur || cur.n !== meta.n || cur.title !== meta.title || cur.pages !== meta.pages) await store(env, key, "", {metadata: meta});
+  const now = await settle(env, home, series, c, meta);   // sent again after the last page, this is what makes a chapter show
+  return json({stored: true, c, n: now.n, title: now.title, pages: now.pages, t: now.t, done: now.done ? 1 : 0});
+}
+async function importPage(req, env, home, series, c, i) {
+  if (req.method !== "PUT") return json({error: "method"}, 405);
+  const meta = (await env.PERCH.getWithMetadata(home + ":mi:" + series + ":" + c)).metadata;
+  if (!meta) return json({error: "send the chapter first"}, 404);
+  if (i < 1 || i > meta.pages) return json({error: "no such page"}, 400);
+  if (+req.headers.get("content-length") > MAX_PAGE) return json({error: "a page is at most 2 MB"}, 413);
+  const body = await req.arrayBuffer();
+  if (body.byteLength > MAX_PAGE) return json({error: "a page is at most 2 MB"}, 413);
+  if (body.byteLength < 4 || !isJpeg(body)) return json({error: "a page is a JPEG"}, 400);
+  await store(env, home + ":mip:" + c + ":" + i, body, {metadata: {size: body.byteLength}});
+  const now = i === meta.pages || meta.done ? await settle(env, home, series, c, meta) : meta;   // the last page in is the usual moment a chapter is whole
+  return json({stored: true, i, size: body.byteLength, done: now.done ? 1 : 0});
+}
+async function importCover(req, env, home, series) {
+  if (req.method === "DELETE") { await remove(env, home + ":mic:" + series); return json({removed: true}); }
+  if (req.method !== "PUT") return json({error: "method"}, 405);
+  const s = await seriesOf(env, home, series);
+  if (!s || s.del || s.src !== "file") return json({error: "no such imported series"}, 404);
+  const body = await req.arrayBuffer();
+  if (body.byteLength > MAX_PAGE) return json({error: "a cover is at most 2 MB"}, 413);
+  if (body.byteLength < 4 || !isJpeg(body)) return json({error: "a cover is a JPEG"}, 400);
+  await store(env, home + ":mic:" + series, body, {metadata: {size: body.byteLength}});
+  return json({stored: true, size: body.byteLength});
+}
+const own = bytes => new Response(bytes, {headers: {"content-type": "image/jpeg", "content-length": String(bytes.byteLength), "cache-control": "private, max-age=86400", ...CORS}});
+const importedChapters = async (env, home, series) => (await keysOf(env, home + ":mi:" + series + ":")).filter(k => k.metadata && k.metadata.done)
+  .map(k => ({c: k.name.slice(k.name.lastIndexOf(":") + 1), n: k.metadata.n, title: k.metadata.title, pages: k.metadata.pages, t: k.metadata.t})).sort((a, b) => b.t - a.t || (a.c < b.c ? -1 : 1));
+async function importedCover(env, home, series) {   // the cover sent, else the first page of the newest chapter
+  let v = await env.PERCH.get(home + ":mic:" + series, "arrayBuffer");
+  if (!v) { const ch = (await importedChapters(env, home, series))[0]; if (ch) v = await env.PERCH.get(home + ":mip:" + ch.c + ":1", "arrayBuffer"); }
+  return v ? own(v) : json({error: "no cover"}, 404);
 }
 
 async function search(url, ctx) {
@@ -215,12 +299,31 @@ export async function manga(req, env, home, url, ctx) {
     if (p === "/v1/manga/progress") return req.method === "GET" ? await progress(env, home) : json({error: "method"}, 405);
     let m = /^\/v1\/manga\/([0-9a-f-]{36})\/session$/.exec(p);
     if (m) return UUID.test(m[1]) ? await session(req, env, home, m[1]) : json({error: "bad id"}, 400);
+    m = /^\/v1\/manga\/import\/([0-9a-f-]{36})(?:\/(cover|[0-9a-f-]{36})(?:\/(\d{1,3}))?)?$/.exec(p);
+    if (m) {
+      if (!UUID.test(m[1]) || m[2] && m[2] !== "cover" && !UUID.test(m[2]) || m[2] === "cover" && m[3]) return json({error: "bad id"}, 400);
+      if (!m[2]) return await follows(req, env, home, m[1], true);
+      if (m[2] === "cover") return await importCover(req, env, home, m[1]);
+      return m[3] ? await importPage(req, env, home, m[1], m[2], +m[3]) : await importChapter(req, env, home, m[1], m[2]);
+    }
     m = /^\/v1\/manga\/([0-9a-f-]{36})\/chapters$/.exec(p);
-    if (m) return !UUID.test(m[1]) ? json({error: "bad id"}, 400) : req.method === "GET" ? await chapters(m[1], ctx) : json({error: "method"}, 405);
+    if (m) {
+      if (!UUID.test(m[1])) return json({error: "bad id"}, 400); if (req.method !== "GET") return json({error: "method"}, 405);
+      const s = await seriesOf(env, home, m[1]);
+      return s && s.src === "file" ? json({items: s.del ? [] : await importedChapters(env, home, m[1])}) : await chapters(m[1], ctx);
+    }
     m = /^\/v1\/manga\/cover\/([0-9a-f-]{36})$/.exec(p);
-    if (m) return !UUID.test(m[1]) ? json({error: "bad id"}, 400) : req.method === "GET" ? await cover(env, m[1], url, ctx) : json({error: "method"}, 405);
+    if (m) {
+      if (!UUID.test(m[1])) return json({error: "bad id"}, 400); if (req.method !== "GET") return json({error: "method"}, 405);
+      const s = await seriesOf(env, home, m[1]);
+      return s && s.src === "file" ? await importedCover(env, home, m[1]) : await cover(env, m[1], url, ctx);
+    }
     m = /^\/v1\/manga\/page\/([0-9a-f-]{36})\/(\d{1,3})$/.exec(p);
-    if (m) return !UUID.test(m[1]) || +m[2] < 1 ? json({error: "bad page"}, 400) : req.method === "GET" ? await page(env, m[1], +m[2], url, ctx) : json({error: "method"}, 405);
+    if (m) {
+      if (!UUID.test(m[1]) || +m[2] < 1) return json({error: "bad page"}, 400); if (req.method !== "GET") return json({error: "method"}, 405);
+      const mine = await env.PERCH.get(home + ":mip:" + m[1] + ":" + +m[2], "arrayBuffer");   // one of the owner's own pages: as it was sent, and never into the cache every home shares
+      return mine ? own(mine) : await page(env, m[1], +m[2], url, ctx);
+    }
     m = /^\/v1\/manga\/([0-9a-f-]{36})$/.exec(p);
     if (m) return UUID.test(m[1]) ? await follows(req, env, home, m[1]) : json({error: "bad id"}, 400);
     return json({error: "not found"}, 404);
