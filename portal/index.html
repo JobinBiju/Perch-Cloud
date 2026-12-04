@@ -258,7 +258,13 @@
   .hq cite { font-size: 13px; } .hq { margin-top: 4px; }
   .cover.md { justify-content: flex-start; padding-top: 72px; } .cover.md .orn { position: absolute; bottom: 30px; left: 50%; transform: translateX(-30%); font-family: var(--serif); font-size: 20px; color: #d9c08a; opacity: .8; } .cover .orn { display: none; } .cover.md .orn { display: block; }
   .book, .cols { grid-template-columns: 28px minmax(0, 1fr) 176px 56px 200px !important; } .book { height: 76px; }
-  .dvs { display: flex; gap: 12px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text); } .dvs .off { color: #8a857c; display: inline-flex; align-items: center; gap: 5px; } .dvs .off::before { content: ""; width: 6px; height: 6px; border-radius: 50%; box-shadow: inset 0 0 0 1.25px currentColor; }
+  .dvs { display: grid; column-gap: 8px; justify-content: start; align-items: center; position: relative; }
+  .pl { position: relative; width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; }
+  .pl.off::after { content: ""; position: absolute; left: 18px; top: 17px; width: 7px; height: 7px; border-radius: 50%; background: var(--bg); box-shadow: inset 0 0 0 1.25px #8a857c, 0 0 0 1.5px var(--bg); }
+  .pl.none::before { content: ""; width: 3px; height: 3px; border-radius: 50%; background: #d5cfc3; }
+  .pl b { position: absolute; left: 23px; top: 2px; font: 700 10px/10px "Plus Jakarta Sans", system-ui, sans-serif; letter-spacing: 0; color: #6b665e; }
+  .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .dev .name sup { font: 700 10px/10px "Plus Jakarta Sans", system-ui, sans-serif; color: #6b665e; margin-left: -4px; align-self: flex-start; }
   .book.going { opacity: .5; }
   .nc .none { color: #c9c5bb; } .hl i::after { display: none; } .prog b { font-family: "Plus Jakarta Sans", sans-serif; font-style: normal; font-size: 14px; font-weight: 500; color: var(--text); }
   .cover.mini.v1 { background-image: linear-gradient(transparent 62%, rgba(0,0,0,.25) 62%, rgba(0,0,0,.25) 74%, transparent 74%); } .cover.mini.v1::after { inset: auto; border: 0; }
@@ -277,8 +283,8 @@
   .mnote { display: flex; flex-direction: column; gap: 6px; color: var(--text); } .mnote:hover { text-decoration: none; } .mnote span { font-family: var(--serif); font-style: italic; font-size: 15px; line-height: 22px; } .mnote em { font-style: normal; font-size: 12px; color: #6b675e; } .mnote:hover span { text-decoration: underline; text-decoration-color: var(--edge); }
   .ticks i { background: rgba(29,27,24,.25); } .ticks i.c { background: var(--text); height: 14px; width: 2px; } .ticks i .here { bottom: auto; top: 20px; font-size: 12px; } .ticks i.ten em { top: 20px; } .ticks i.c.ten em, .ticks i:has(.here) em { display: none; }
   .ruler { padding: 22px 0 26px; }
-  .book, .cols { grid-template-columns: 28px 340px minmax(0, 1fr) 48px 200px !important; } .dvs { display: grid; column-gap: 14px; justify-content: start; }
-  .cols .lg { margin-left: 8px; letter-spacing: 0; text-transform: none; font-weight: 500; color: #8a857c; }
+  .book, .cols { grid-template-columns: 28px 340px minmax(0, 1fr) 48px 200px !important; }
+  
   .nc { text-align: right; } .book .mid { position: relative; }
   .hl { height: 1px; } .hl i { height: 2px; top: -.5px; } .prog .fin { font-family: var(--serif); font-style: italic; font-weight: 400; font-size: 15px; }
   .devs { column-gap: 40px; } .dev, .dev + .dev, .dev:first-child, .dev:last-child { border-left: 0; padding-left: 0; padding-right: 0; } .stats span { gap: 6px; } .stats svg { color: var(--text); }
@@ -323,7 +329,7 @@
   /* narrower screens: the hero grows with its text instead of spilling into the list, and the ledger's columns give way */
   .htx { height: auto; min-height: 330px; row-gap: 20px; }
   @media (min-width: 761px) and (max-width: 1100px) {
-    .book, .cols { grid-template-columns: 28px minmax(0, 1fr) auto 32px 150px !important; column-gap: 20px; }
+    .book, .cols { grid-template-columns: 28px minmax(0, 1fr) auto 40px 150px !important; column-gap: 20px; } .dvs { column-gap: 2px; }
     .prog { grid-template-columns: minmax(0, 1fr) 64px; }
   }
   @media (min-width: 761px) and (max-width: 960px) {
@@ -533,7 +539,12 @@ const progress = pct => pct < 0 ? `<span class="prog"><span class="new">New</spa
 const ahead = b => { const o = b.on.filter(x => x.pct >= 0).sort((x, y) => y.pct - x.pct)[0]; return o ? "on " + short(o.d) : ""; };
 const devIc = d => d.type === "epaper" ? "epaper" : d.type === "cloud" ? "cloud" : "lcd";
 const chip = o => `<span class="chip${up(o.d) ? "" : " off"}" title="${esc(o.d.name)}${up(o.d) ? "" : o.d.report ? " (when it last synced)" : " (offline)"}">${ic(devIc(o.d), 12, up(o.d) ? "#1d1b18" : "#6b665e")}${esc(short(o.d))}</span>`;
-const devOrder = () => Object.values(S.devs).sort((a, b) => (b.self - a.self) || (up(b) - up(a)) || a.name.localeCompare(b.name));
+const devOrder = () => Object.values(S.devs).sort((a, b) => (b.self - a.self) || String(a.type).localeCompare(String(b.type)) || String(a.id).localeCompare(String(b.id)));   // a place keeps its column whether it is awake or renamed
+const ord = (d, devs) => { const same = devs.filter(x => x.type === d.type && !x.cloud); return same.length > 1 && !d.cloud ? same.indexOf(d) + 1 : 0; };   // 1, 2, … where two Perches are of one kind and so share an icon
+const placeTip = d => d.cloud ? "Cloud shelf" : d.name + (d.kind ? " · " + d.kind : "") + (up(d) ? "" : d.report ? " · asleep or off" : " · offline");
+// one place in the "On" column: its icon when the book is there (dim with a ring when the device is asleep), a faint dot when it is not
+const slot = (d, has, head, n) => !has ? `<span class="pl none" title="Not on ${esc(d.cloud ? "the cloud shelf" : d.name)}"></span>`
+  : `<span class="pl${up(d) ? "" : " off"}" title="${esc(placeTip(d))}" aria-label="${esc(placeTip(d))}">${ic(devIc(d), 18, up(d) ? (head ? "#6b665e" : "#1d1b18") : "#8a857c", 2)}${head && n ? `<b>${n}</b>` : ""}</span>`;
 
 // ---- views
 function header(tab) {
@@ -559,7 +570,7 @@ function devCard(d) {
   const act = d.cloud ? "" : d.self ? `<span class="tag">Serving this page</span>` : d.report ? `<span class="tag">Via the shelf</span>` : !on ? `<span class="tag">Offline</span>` : d.paired ? `<a class="tag go" href="http://${esc(d.ip)}/" target="_blank" rel="noopener">Open ↗</a>` : `<a class="tag go" href="#" data-act="pair" data-id="${esc(d.id)}">Pair</a>`;
   const line = `${d.cloud ? "" : `<span>${batGlyph(bat)}<b>${esc(batTxt)}</b></span>`}<span class="wr">${(d.cloud ? [fmt(st.used || 0) + " used", nb + (nb === 1 ? " book" : " books")] : d.report ? [st.free != null ? fmt(st.free) + " free" : "", nb + (nb === 1 ? " book" : " books"), told] : on ? [bat.charging ? "charging" : "", st.free != null ? fmt(st.free) + " free" : "", nb + (nb === 1 ? " book" : " books")] : ["seen " + seen]).filter(Boolean).map(x => esc(x).replace(/ /g, "\u00a0")).join(" · ")}</span>`;   // breaks between the facts, never inside one
   return `<article class="dev${on ? "" : " away"}" title="${esc((i.kind || d.kind || "") + " · " + (d.host || d.ip || ""))}"><div class="row toprow" style="gap:10px"><span class="tile">${ic(devIc(d), 18, on ? "#1d1b18" : "#a19b90", 1.75)}</span>
-    <div class="grow full"><div class="name"><span class="ell">${esc(d.name)}</span><span class="dot${on ? "" : " off"}"></span></div></div>${act}</div>
+    <div class="grow full"><div class="name"><span class="ell">${esc(d.name)}</span>${ord(d, devOrder()) ? `<sup title="Number ${ord(d, devOrder())} in the book list">${ord(d, devOrder())}</sup>` : ""}<span class="dot${on ? "" : " off"}"></span></div></div>${act}</div>
     <div class="mini"><div class="name ell">${esc(d.name)}</div><div class="s13 dim ell">${d.cloud ? fmt(st.used || 0) + " used" : d.report ? (d.live ? "Online" : "Seen " + esc(seen)) : on ? esc(batTxt) + " · " + (st.free != null ? fmt(st.free) + " free" : "") : "Offline"}</div></div>
     <div class="stats full">${line}</div></article>`;
 }
@@ -571,11 +582,11 @@ function libraryView() {
   const hero = all.filter(b => b.pct > 0 && b.pct < 100 && !b.going).sort((a, b) => readAt(b) - readAt(a) || b.pct - a.pct)[0]; if (hero) loadHero(hero);
   const quote = hero && N.items ? notesFor(hero.file).find(x => x.k === "h" && x.q) : null;   // the newest highlight in the lead book
   const margin = hero && N.items ? notesFor(hero.file).filter(x => (!quote || x.id !== quote.id) && x.q).slice(0, 2) : [];
-  const where = b => devs.map(d => !b.on.some(o => o.d === d) ? "<span></span>" : up(d) ? `<span>${esc(short(d))}</span>` : `<span class="off" title="${esc(d.name)} is ${d.report ? "asleep or off" : "offline"}">${esc(short(d))}</span>`).join(""), grid = "";
+  const where = b => devs.map(d => slot(d, b.on.some(o => o.d === d))).join(""), grid = "";
   const rows = list.map(b => `<a class="book${b.going ? " going" : ""}" href="#/book/${encodeURIComponent(b.file)}">${coverTile(b, "mini")}
       <div class="mid"><div class="ti ell">${esc(b.title)}</div><div class="au ell">${b.going ? "Removed. Leaves " + esc(b.on.map(o => o.d.name).join(", ")) + " at its next sync" : esc(b.author || "")}</div>
         <div class="under"><span class="chips">${b.on.slice(0, 2).map(chip).join("")}${b.on.length > 2 ? `<span class="chip">+${b.on.length - 2}</span>` : ""}</span>${progress(b.pct)}</div></div>
-      <span class="dvs" style="grid-template-columns:repeat(${devs.length},64px)">${where(b)}</span><span class="nc">${per[b.file] || ""}</span><div class="pr">${progress(b.pct)}</div></a>`).join("");
+      <span class="dvs" style="grid-template-columns:repeat(${devs.length},28px)">${where(b)}</span><span class="nc">${per[b.file] || ""}</span><div class="pr">${progress(b.pct)}</div></a>`).join("");
   const ago = N.at ? Math.round((Date.now() - N.at) / 60000) : -1, hd = heroDev(hero || {on: []}), hon = !hero ? "" : C.on ? (C.pos[hero.file] || {}).dev || "" : hd ? hd.name : "";
   const sec = (label, meta, right = "") => `<div class="sh"><h2 class="st">${label}</h2>${meta ? `<span class="cnum2">${meta}</span>` : ""}<span class="grow"></span>${right}</div>`;
   return header("lib") + `<main>
@@ -587,7 +598,7 @@ function libraryView() {
         ${margin.length ? `<aside class="margin"><div class="cap">In the margin</div>${margin.map(x => `<a class="mnote" href="#/notes/${encodeURIComponent(hero.file)}"><span>${esc((x.q || "").length > 90 ? x.q.slice(0, 89) + "…" : x.q || "")}</span><em>${esc([KIND[kindOf(x)], chLabel(hero.file, x.ch), day(x.t)].filter(Boolean).join(" · "))}</em></a>`).join("")}</aside>` : ""}</div></section>` : ""}
     <section class="lib">${sec("All books", String(all.length), `<label class="search">${ic("search", 15)}<input id="q" type="search" placeholder="Search" value="${esc(S.query)}" aria-label="Search title or author"></label><button class="tbtn addbtn" data-act="add">${ic("plus", 15, "#fff")}Add books</button>`)}
       <div class="drop">${ic("upload", 28, "#2b5d4c")}<b>Drop to add</b><span>${C.on ? "EPUBs are converted here in your browser, then wait on your shelf for each Perch." : "EPUBs are converted here in your browser; only the text goes to your devices."}</span></div>
-      <div class="list"><div class="cols"><span></span><span>Title</span><span>On ${C.on ? "" : `<span class="lg">○ offline</span>`}</span><span class="nc">Notes</span><span class="ph">Progress</span></div>
+      <div class="list"><div class="cols"><span></span><span>Title</span><span class="dvs" style="grid-template-columns:repeat(${devs.length},28px)"><span class="vh">On</span>${devs.map(d => slot(d, true, true, ord(d, devs))).join("")}</span><span class="nc">Notes</span><span class="ph">Progress</span></div>
         ${rows || `<div class="empty">${all.length ? "No book matches that search" : "No books yet. Add an EPUB, or drop one anywhere on this page."}</div>`}</div></section>
     <section class="foot2">${sec("Devices", "", `<span class="meta">${C.on ? (devs.length - 1) + (devs.length === 2 ? " Perch" : " Perches") + " reporting" : online().length + " of " + devs.length + " online"}${ago >= 0 ? " · notes synced " + (ago < 1 ? "just now" : ago + " min ago") : ""}</span><button class="tbtn scan" data-act="scan" ${S.scanning ? "disabled" : ""}>${S.scanning ? "Scanning…" : C.on ? "Refresh" : "Scan again"}</button>`)}
       <div class="devs">${devs.map(devCard).join("")}</div></section>
