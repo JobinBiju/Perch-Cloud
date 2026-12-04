@@ -107,7 +107,7 @@
   .x { width: 32px; height: 32px; border-radius: 16px; background: var(--bg); border: 0; display: inline-flex; align-items: center; justify-content: center; padding: 0; }
   .file { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); } .file:last-child { border-bottom: 0; }
   .fic { width: 36px; height: 36px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; flex: none; background: var(--bluebg); } .fic.ok { background: var(--greenbg); } .fic.err { background: var(--redbg); }
-  .file .st { font-size: 13px; line-height: 18px; color: var(--dim); display: flex; align-items: center; gap: 8px; min-height: 18px; } .file.err .st { color: var(--red); }
+  .file .st { font-family: inherit; font-weight: 400; letter-spacing: 0; font-size: 13px; line-height: 18px; color: var(--dim); display: flex; align-items: center; gap: 8px; min-height: 18px; } .file.err .st { color: var(--red); } .file .st .thin { flex: 0 0 50%; } .file .st .thin + span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }   /* the bar keeps its width whatever the words beside it say */
   .thin { position: relative; flex: 1; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; } .thin i { position: absolute; left: 0; top: 0; height: 4px; border-radius: 2px; background: var(--blue); }
   .thin.busy i { width: 40%; animation: slide 1.1s linear infinite; } @keyframes slide { from { left: -40%; } to { left: 100%; } }
   .rm { width: 28px; height: 28px; border-radius: 14px; border: 0; background: none; padding: 0; display: inline-flex; align-items: center; justify-content: center; flex: none; } .rm:hover { background: var(--bg); }
@@ -595,12 +595,17 @@ async function moveTo(file, dir) {
 }
 
 // ---- manga, from the sync service: the series followed through MangaDex, where each was read, and the reading log
-const M = {follows: null, q: "", res: null, busy: false, chs: {}, prog: {}, log: null, err: "", at: 0, covers: {}};
+const M = {follows: null, q: "", res: null, busy: false, chs: {}, prog: {}, log: null, err: "", at: 0, covers: {}, recent: {}};   // recent: follows and unfollows made here, which the service's list can lag by up to a minute
 const mj = async (p, opt) => (await cw(p, opt)).json();
 async function loadManga(force) {
   if (!C.on || (!force && M.follows && Date.now() - M.at < 60000)) return;
   try {
-    const j = await mj("/v1/manga"); M.follows = j.items.filter(x => !x.del).sort((a, b) => a.title.localeCompare(b.title)); M.at = Date.now(); M.err = "";
+    const j = await mj("/v1/manga"), byId = {}; for (const it of j.items) byId[it.id] = it;
+    for (const [id, r] of Object.entries(M.recent)) {   // until the list shows this page's own change, the change stands
+      const cur = byId[id], caught = r.del ? !cur || cur.del : cur && !cur.del;
+      if (caught || Date.now() - r.at > 90000) delete M.recent[id]; else byId[id] = r.del ? {id, del: 1} : {id, title: r.title, t: Math.floor(r.at / 1000), src: r.src};
+    }
+    M.follows = Object.values(byId).filter(x => !x.del).sort((a, b) => a.title.localeCompare(b.title)); M.at = Date.now(); M.err = "";
     try { M.prog = await mj("/v1/manga/progress"); } catch (e) { M.prog = {}; }   // where each series was read, and the log: once the service keeps them
     try { M.log = (await mj("/v1/manga/sessions?limit=40")).items || []; } catch (e) { M.log = []; }
     render();
@@ -694,7 +699,7 @@ async function runImport() {
   const a = S.imp; a.busy = true; let failed = 0;
   const put = (path, body, type) => cw(path, {method: "PUT", headers: {"content-type": type}, body});
   try {
-    if (!a.sid) { const title = latinTitle(a.title); a.sid = uuid(); await put("/v1/manga/import/" + a.sid, JSON.stringify({title}), "application/json"); }
+    if (!a.sid) { const title = latinTitle(a.title); a.sid = uuid(); await put("/v1/manga/import/" + a.sid, JSON.stringify({title}), "application/json"); M.recent[a.sid] = {at: Date.now(), title, src: "file"}; }
   } catch (e) { a.busy = false; toast("Could not create the series: " + e.message); a.sid = ""; return render(); }
   for (const it of a.items.filter(i => i.status === "ready")) {
     it.status = "sending"; it.pct = 0; const c = uuid();
@@ -1183,8 +1188,8 @@ document.addEventListener("click", async e => {
     moveTo(t.dataset.file, name);
   }
   else if (act === "mcheck") { M.chs = {}; loadManga(true); }
-  else if (act === "mfollow") { try { await cw("/v1/manga/" + t.dataset.id, {method: "PUT", headers: {"content-type": "application/json"}, body: JSON.stringify({title: t.dataset.title})}); toast("Following. Each Sticky collects its newest chapter at its next check"); } catch (err) { toast("Could not follow it: " + err.message); } loadManga(true); }
-  else if (act === "munfollow") { const file = !!t.dataset.file; if (!confirm((file ? "Remove \u201c" : "Unfollow \u201c") + t.dataset.title + "\u201d? Each Sticky removes its chapters at its next check.")) return; try { await cw("/v1/manga/" + (file ? "import/" : "") + t.dataset.id, {method: "DELETE"}); toast(file ? "Removed" : "Unfollowed"); } catch (err) { toast("Could not do that: " + err.message); } loadManga(true); }
+  else if (act === "mfollow") { try { await cw("/v1/manga/" + t.dataset.id, {method: "PUT", headers: {"content-type": "application/json"}, body: JSON.stringify({title: t.dataset.title})}); M.recent[t.dataset.id] = {at: Date.now(), title: t.dataset.title}; toast("Following. Each Sticky collects its newest chapter at its next check"); } catch (err) { toast("Could not follow it: " + err.message); } loadManga(true); }
+  else if (act === "munfollow") { const file = !!t.dataset.file; if (!confirm((file ? "Remove \u201c" : "Unfollow \u201c") + t.dataset.title + "\u201d? Each Sticky removes its chapters at its next check.")) return; try { await cw("/v1/manga/" + (file ? "import/" : "") + t.dataset.id, {method: "DELETE"}); M.recent[t.dataset.id] = {at: Date.now(), del: true}; toast(file ? "Removed" : "Unfollowed"); } catch (err) { toast("Could not do that: " + err.message); } loadManga(true); }
   else if (act === "mimportopen") openImport();
   else if (act === "mchoose") $("#mpick").click();
   else if (act === "mrmfile") { S.imp.items.splice(+t.dataset.k, 1); render(); }
