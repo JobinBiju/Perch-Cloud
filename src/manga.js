@@ -18,6 +18,7 @@ const MAX_FOLLOWS = 64, TOMB_DAYS = 180, CHAPTERS = 20;
 
 // The devices' fonts are Latin, so a title keeps only what they can draw
 const latin = (v, n) => String(v || "").normalize("NFKC").replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, "-").replace(/[^ -~ -ɏ]/g, "").replace(/\s+/g, " ").trim().slice(0, n);
+const person = v => latin(latin(v, 80).replace(/[(\[][\s,.-]*[)\]]/g, ""), 60);   // "Oda Eiichirou (尾田 栄一郎)" loses its brackets with what was in them
 function titleOf(a) {   // English, else the romanised Japanese, else any alternative title in either
   const alt = k => (a.altTitles || []).map(t => t[k]).find(Boolean);
   for (const t of [a.title?.en, a.title?.["ja-ro"], alt("en"), alt("ja-ro"), ...Object.values(a.title || {})]) { const s = latin(t, 120); if (s) return s; }
@@ -39,12 +40,46 @@ async function cached(ctx, key, seconds, make) {
   return res;
 }
 
-async function follows(req, env, home, id, file) {
+// A series' author, status and English chapter count, from MangaDex. They ride in the follow's metadata beside the
+// title; t is left alone when they change, since nothing a device keeps depends on them.
+async function facts(id) {
+  const j = await dex("/manga/" + id + "?includes%5B%5D=author"), a = j.data?.attributes || {};
+  const author = latin([...new Set((j.data?.relationships || []).filter(r => r.type === "author").map(r => person(r.attributes?.name)).filter(Boolean))].join(", "), 80);
+  const status = ["ongoing", "completed", "hiatus", "cancelled"].includes(a.status) ? a.status : "";
+  let total = 0;
+  try { const g = await dex("/manga/" + id + "/aggregate?translatedLanguage%5B%5D=en"); const seen = new Set(); for (const v of Object.values(g.volumes || {})) for (const c of Object.keys(v.chapters || {})) seen.add(c); total = seen.size; } catch (e) {}
+  return {author, status, total};
+}
+// asked again about once a day a series. The mark that it was asked is kept at the edge, so a day's check costs no
+// KV write unless something did change. At most a few series a request, so a long list never floods MangaDex.
+async function refresh(env, ctx, home, items) {
+  let asked = 0;
+  for (const it of items) {
+    if (it.del || it.src === "file" || asked >= 3) continue;
+    const mark = new Request("https://perch.cache/facts/" + it.id), fresh = it.status !== undefined && await caches.default.match(mark).catch(() => null);
+    if (fresh) continue;
+    asked++;
+    const job = (async () => { try {
+      const f = await facts(it.id);
+      await caches.default.put(mark, new Response("1", {headers: {"cache-control": "public, max-age=86400"}})).catch(() => {});
+      if (f.author === it.author && f.status === it.status && f.total === it.total) return;
+      const cur = (await env.PERCH.getWithMetadata(home + ":manga:" + it.id)).metadata;
+      if (cur && !cur.del && !cur.src) await env.PERCH.put(home + ":manga:" + it.id, "", {metadata: {...cur, ...f}});
+      Object.assign(it, f);
+    } catch (e) {} })();
+    if (it.status === undefined) await job; else ctx.waitUntil(job);   // a series never asked about is filled in before the answer; a day-old one after it
+  }
+}
+const shown = it => it.del ? it : {id: it.id, title: it.title, t: it.t, author: it.author || "", status: it.status || "", total: it.total || 0, ...(it.src ? {src: it.src} : {})};   // flat, and in this order: a device finds the keys by name
+
+async function follows(req, env, home, id, file, ctx) {
   const prefix = home + ":manga:", now = Math.floor(Date.now() / 1000);
   const list = async () => { const out = []; let cursor; do { const l = await env.PERCH.list({prefix, cursor}); out.push(...l.keys); cursor = l.list_complete ? null : l.cursor; } while (cursor); return out; };
   if (!id) {
     if (req.method !== "GET") return json({error: "method"}, 405);
-    return json({items: (await list()).filter(k => k.metadata).map(k => ({id: k.name.slice(prefix.length), ...k.metadata})).sort((a, b) => a.id < b.id ? -1 : 1)});
+    const items = (await list()).filter(k => k.metadata).map(k => ({id: k.name.slice(prefix.length), ...k.metadata})).sort((a, b) => a.id < b.id ? -1 : 1);
+    if (ctx) await refresh(env, ctx, home, items);
+    return json({items: items.map(shown)});
   }
   if (req.method !== "PUT" && req.method !== "DELETE") return json({error: "method"}, 405);
   const cur = (await env.PERCH.getWithMetadata(prefix + id)).metadata, t = Math.max(now, cur ? cur.t + 1 : 0);   // t only grows, so every device sees the change
@@ -58,11 +93,12 @@ async function follows(req, env, home, id, file) {
   if (!title) return json({error: "a title in Latin letters is required"}, 400);
   const src = file ? "file" : cur && !cur.del && cur.src || "";   // an imported series stays one, however it is renamed
   if (file && cur && !cur.del && !cur.src) return json({error: "that id is a series followed on MangaDex"}, 409);
-  if (cur && !cur.del && cur.title === title) return json({stored: true, id, ...cur});
+  if (cur && !cur.del && cur.title === title) return json({stored: true, ...shown({id, ...cur})});
   if ((!cur || cur.del) && (await list()).filter(k => k.metadata && !k.metadata.del).length >= MAX_FOLLOWS) return json({error: "too many series"}, 409);
-  const meta = src ? {title, t, src} : {title, t};
+  let meta = src ? {title, t, src} : {title, t};
+  if (!src) { if (cur && !cur.del && cur.status !== undefined) meta = {...meta, author: cur.author, status: cur.status, total: cur.total}; else try { meta = {...meta, ...await facts(id)}; } catch (e) {} }   // MangaDex not answering does not stop a follow: the list fills these in later
   await env.PERCH.put(prefix + id, "", {metadata: meta});
-  return json({stored: true, id, ...meta});
+  return json({stored: true, ...shown({id, ...meta})});
 }
 
 // ---- imported series: the owner's own files (the portal unzips a CBZ and sends each page as a baseline JPEG the
@@ -147,11 +183,12 @@ async function importedCover(env, home, series) {   // the cover sent, else the 
 async function search(url, ctx) {
   const q = (url.searchParams.get("q") || "").trim().slice(0, 80);
   if (q.length < 2) return json({items: []});
-  return cached(ctx, "search/" + encodeURIComponent(q.toLowerCase()), 600, async () => {
-    const j = await dex("/manga?title=" + encodeURIComponent(q) + "&availableTranslatedLanguage%5B%5D=en&includes%5B%5D=cover_art&limit=20&order%5Brelevance%5D=desc");
+  return cached(ctx, "search2/" + encodeURIComponent(q.toLowerCase()), 600, async () => {
+    const j = await dex("/manga?title=" + encodeURIComponent(q) + "&availableTranslatedLanguage%5B%5D=en&includes%5B%5D=cover_art&includes%5B%5D=author&limit=20&order%5Brelevance%5D=desc");
     const items = (j.data || []).map(m => {
       const a = m.attributes || {}, title = titleOf(a);
-      return title ? {id: m.id, title, status: a.status || "", latest: latin(a.lastChapter, 12), cover: (m.relationships || []).some(r => r.type === "cover_art") ? "/v1/manga/cover/" + m.id : ""} : null;
+      const author = latin([...new Set((m.relationships || []).filter(r => r.type === "author").map(r => person(r.attributes?.name)).filter(Boolean))].join(", "), 80);
+      return title ? {id: m.id, title, author, status: a.status || "", latest: latin(a.lastChapter, 12), cover: (m.relationships || []).some(r => r.type === "cover_art") ? "/v1/manga/cover/" + m.id : ""} : null;
     }).filter(Boolean);
     return json({items});
   });
@@ -293,7 +330,7 @@ async function page(env, c, i, url, ctx) {
 export async function manga(req, env, home, url, ctx) {
   const p = url.pathname; if (env.MANGA_UA) UA = String(env.MANGA_UA).slice(0, 120);
   try {
-    if (p === "/v1/manga") return await follows(req, env, home, "");
+    if (p === "/v1/manga") return await follows(req, env, home, "", false, ctx);
     if (p === "/v1/manga/search") return req.method === "GET" ? await search(url, ctx) : json({error: "method"}, 405);
     if (p === "/v1/manga/sessions") return req.method === "GET" ? await sessions(env, home, url) : json({error: "method"}, 405);
     if (p === "/v1/manga/progress") return req.method === "GET" ? await progress(env, home) : json({error: "method"}, 405);

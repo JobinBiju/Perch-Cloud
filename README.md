@@ -140,10 +140,10 @@ Series a home follows on [MangaDex](https://mangadex.org), for a device that rea
 
 | Request | Answer |
 |---|---|
-| `GET /v1/manga` | `{"items": [{"id", "title", "t"} \| {"id", "del": 1, "t"}]}` |
+| `GET /v1/manga` | `{"items": [{"id", "title", "t", "author", "status", "total"} \| {"id", "del": 1, "t"}]}` |
 | `PUT /v1/manga/<id>` with `{"title": "..."}` | follow: `{"stored": true, "id", "title", "t"}` |
 | `DELETE /v1/manga/<id>` | unfollow: `{"removed": true}` |
-| `GET /v1/manga/search?q=` | `{"items": [{"id", "title", "status", "latest", "cover"}]}` |
+| `GET /v1/manga/search?q=` | `{"items": [{"id", "title", "author", "status", "latest", "cover"}]}` |
 | `GET /v1/manga/<id>/chapters` | `{"items": [{"c", "n", "title", "pages", "t"}]}` |
 | `GET /v1/manga/cover/<id>` | the cover, as a grey picture (below); `?f=jpg` gives a JPEG for a browser |
 | `GET /v1/manga/page/<c>/<i>` | page `i` (from 1) of chapter `c`, as a grey picture |
@@ -152,6 +152,8 @@ Series a home follows on [MangaDex](https://mangadex.org), for a device that rea
 | `GET /v1/manga/progress` | `{"<series id>": {"c", "n", "page", "pages", "done", "t", "dev"}}` |
 
 `<id>` is the series' MangaDex UUID. `t` only grows for an id, and an unfollow leaves a tombstone for 180 days, as on the shelf. Up to 64 series. Titles are English where MangaDex has one, else the romanised Japanese, and keep Latin letters only, because the devices' fonts have nothing else; a `PUT` whose title has none is refused. In a search result `status` is MangaDex's (`ongoing`, `completed`, ...), `latest` its last chapter number when it knows one, and `cover` a path on this service, or `""`.
+
+A followed series also carries `author` (several joined with ", ", Latin letters only), `status` (`ongoing`, `completed`, `hiatus`, `cancelled` or `""`) and `total`, the number of chapters MangaDex has in English (0 when unknown). The service asks MangaDex for them itself when a series is followed and again about once a day, a few series a request; a series followed before this existed is filled in the first time the list is read. They change without `t` changing. The items stay flat, strings and numbers only, in the order above, with `"src": "file"` last on an imported series, whose `author` and `status` are `""` and `total` 0.
 
 Chapters are the newest 20 in English that have pages here: chapters MangaDex only links to elsewhere are left out, and where a chapter number was uploaded more than once the newest upload is the one listed. `c` is the chapter's UUID, `n` its number as text (`"12.5"`, or `""` for a one-shot), `t` when it was published, in epoch seconds. Search and chapter answers are kept at the edge for ten minutes. When MangaDex asks for a pause the answer is `429` with `Retry-After`; wait that long.
 
