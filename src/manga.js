@@ -230,7 +230,7 @@ async function search(url, ctx) {
 }
 
 async function chapters(id, ctx) {
-  return cached(ctx, "chapters/" + id, 600, async () => {
+  return cached(ctx, "chapters2/" + id, 600, async () => {
     // more than 20 are asked for: chapters read elsewhere (externalUrl) and second uploads of one chapter are dropped
     const j = await dex("/manga/" + id + "/feed?translatedLanguage%5B%5D=en&order%5BpublishAt%5D=desc&limit=100&includeExternalUrl=0&includeFuturePublishAt=0");
     const seen = new Set(), items = [];
@@ -241,6 +241,9 @@ async function chapters(id, ctx) {
       items.push({c: c.id, n, title: latin(a.title, 80), pages: a.pages, t: Math.floor(Date.parse(a.publishAt) / 1000) || 0});
       if (items.length >= CHAPTERS) break;
     }
+    // reading order, the last to read first: a chapter uploaded late ("447.5" after 459 was out) goes to its place by number
+    const at = x => /^\d+(\.\d+)?$/.test(x.n) ? parseFloat(x.n) : null;
+    items.sort((a, b) => { const x = at(a), y = at(b); return x !== null && y !== null && x !== y ? y - x : b.t - a.t; });
     return json({items});
   });
 }
