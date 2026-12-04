@@ -88,15 +88,104 @@ async function chapters(id, ctx) {
   });
 }
 
+// ---- pictures. The Images binding cannot write a baseline JPEG (its JPEGs are progressive, which the device's decoder
+// refuses), so a picture goes out as plain grey pixels the device draws as they are: the binding scales it and takes
+// the colour out, and its raw bytes are packed here. The answer:
+//   "PG", bits (4 or 2), flags (bit 0: the rows are deflated, RFC 1951), width, height (both little-endian, 16 bits),
+//   then the rows top to bottom, each a whole number of bytes, the left pixel in the high bits, 0 black.
+// ?bits=2 asks for four greys instead of sixteen (rounded, not dithered); ?z=1 for deflated rows.
+function jpegSize(d) {   // a JPEG's size, from its frame header
+  if (d[0] !== 0xff || d[1] !== 0xd8) return null;
+  for (let i = 2; i + 9 < d.length && d[i] === 0xff;) {
+    const m = d[i + 1], n = d[i + 2] << 8 | d[i + 3];
+    if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return {height: d[i + 5] << 8 | d[i + 6], width: d[i + 7] << 8 | d[i + 8]};
+    i += 2 + n;
+  }
+  return null;
+}
+async function grey(env, bytes, width, url) {
+  const info = jpegSize(new Uint8Array(bytes)) || await env.IMAGES.info(new Blob([bytes]).stream());   // read here where it can be: one conversion a picture, not two
+  if (!info.width || !info.height) { const e = new Error("not a picture"); e.status = 502; throw e; }
+  const w = Math.min(width, info.width);
+  const raw = new Uint8Array(await (await env.IMAGES.input(new Blob([bytes]).stream()).transform({width: w, fit: "scale-down", saturation: 0}).output({format: "rgb"})).response().arrayBuffer());
+  let h = Math.round(info.height * w / info.width); for (const d of [0, -1, 1, -2, 2]) if ((h + d) * w * 3 === raw.length) { h += d; break; }
+  if (h * w * 3 !== raw.length) { const e = new Error("unexpected picture size"); e.status = 502; throw e; }
+  const bits = url.searchParams.get("bits") === "2" ? 2 : 4, per = 8 / bits, row = Math.ceil(w / per), z = url.searchParams.get("z") === "1";
+  const px = new Uint8Array(row * h), sh = 8 - bits, add = bits === 2 ? 32 : 8;
+  for (let y = 0, i = 0; y < h; y++) { const o = y * row; for (let x = 0; x < w; x++, i += 3) px[o + (x / per | 0)] |= (Math.min(255, raw[i] + add) >> sh) << ((per - 1 - x % per) * bits); }
+  const body = z ? new Uint8Array(await new Response(new Blob([px]).stream().pipeThrough(new CompressionStream("deflate-raw"))).arrayBuffer()) : px;
+  const out = new Uint8Array(8 + body.length); out.set([0x50, 0x47, bits, z ? 1 : 0, w & 255, w >> 8, h & 255, h >> 8]); out.set(body, 8);
+  return out;
+}
+const picture = (bytes, type) => new Response(bytes, {headers: {"content-type": type, "content-length": String(bytes.byteLength), "cache-control": "public, max-age=2592000, immutable", ...CORS}});
+// a picture made once is kept at the edge: the conversion is the costly part, and a page never changes
+async function kept(ctx, key, make) {
+  const k = new Request("https://perch.cache/" + key), hit = await caches.default.match(k).catch(() => null);
+  if (hit) return hit;
+  const res = await make();
+  if (res.status === 200) ctx.waitUntil(caches.default.put(k, res.clone()).catch(() => {}));
+  return res;
+}
+const opts = url => (url.searchParams.get("bits") === "2" ? "2" : "4") + (url.searchParams.get("z") === "1" ? "z" : "");
+
+// GET /v1/manga/cover/<id>: the cover for a device; ?f=jpg gives MangaDex's own small JPEG, for a browser
+async function cover(env, id, url, ctx) {
+  const jpg = url.searchParams.get("f") === "jpg";
+  return kept(ctx, "cover/" + id + "/" + (jpg ? "jpg" : opts(url)), async () => {
+    const j = await dex("/manga/" + id + "?includes%5B%5D=cover_art"), file = ((j.data?.relationships || []).find(r => r.type === "cover_art")?.attributes || {}).fileName;
+    if (!file || !/^[A-Za-z0-9._-]+$/.test(file)) return json({error: "no cover"}, 404);
+    const r = await fetch("https://uploads.mangadex.org/covers/" + id + "/" + file + ".256.jpg", {headers: {"user-agent": UA}});
+    if (!r.ok) return json({error: "cover " + r.status}, 502);
+    const bytes = await r.arrayBuffer();
+    return jpg ? picture(bytes, "image/jpeg") : picture(await grey(env, bytes, 256, url), "application/octet-stream");
+  });
+}
+
+// Where a chapter's pages are: MangaDex names a server of its @Home network, good for 15 minutes. Kept for 10.
+async function atHome(env, c, fresh) {
+  const key = "athome:" + c;
+  if (!fresh) { const v = await env.PERCH.get(key, "json").catch(() => null); if (v && v.base && v.until > Date.now()) return v; }
+  const j = await dex("/at-home/server/" + c), v = {base: j.baseUrl, hash: j.chapter?.hash, files: j.chapter?.dataSaver || [], until: Date.now() + 600000};
+  if (!v.base || !v.hash || !v.files.length) { const e = new Error("no pages"); e.status = 404; throw e; }
+  await env.PERCH.put(key, JSON.stringify(v), {expirationTtl: 660});
+  return v;
+}
+// every picture taken from an @Home server is reported, a failure too: the network steers by these
+function report(ctx, src, r, bytes, ms) {
+  if (/^https:\/\/[^/]*mangadex\.org\//.test(src)) return;   // MangaDex's own servers are not reported
+  ctx.waitUntil(fetch("https://api.mangadex.network/report", {method: "POST", headers: {"content-type": "application/json", "user-agent": UA},
+    body: JSON.stringify({url: src, success: !!(r && r.ok && bytes), bytes: bytes || 0, duration: ms, cached: !!(r && (r.headers.get("x-cache") || "").startsWith("HIT"))})}).catch(() => {}));
+}
+// GET /v1/manga/page/<c>/<i>: page i (from 1) of a chapter, data-saver quality, 800 wide at most
+async function page(env, c, i, url, ctx) {
+  return kept(ctx, "page/" + c + "/" + i + "/" + opts(url), async () => {
+    let bytes, last = 502;
+    for (const fresh of [false, true]) {   // a server that fails or refuses: ask MangaDex for another, once
+      const at = await atHome(env, c, fresh);
+      if (i > at.files.length) return json({error: "no such page"}, 404);
+      const src = at.base + "/data-saver/" + at.hash + "/" + at.files[i - 1], t0 = Date.now(); let r = null;
+      try { r = await fetch(src, {headers: {"user-agent": UA}}); if (r.ok) bytes = await r.arrayBuffer(); else last = r.status; } catch (e) {}
+      report(ctx, src, r, bytes ? bytes.byteLength : 0, Date.now() - t0);
+      if (bytes) break;
+    }
+    if (!bytes) return json({error: "page " + last}, 502);
+    return picture(await grey(env, bytes, 800, url), "application/octet-stream");
+  });
+}
+
 export async function manga(req, env, home, url, ctx) {
   const p = url.pathname; if (env.MANGA_UA) UA = String(env.MANGA_UA).slice(0, 120);
   try {
-    if (p === "/v1/manga") return follows(req, env, home, "");
-    if (p === "/v1/manga/search") return req.method === "GET" ? search(url, ctx) : json({error: "method"}, 405);
+    if (p === "/v1/manga") return await follows(req, env, home, "");
+    if (p === "/v1/manga/search") return req.method === "GET" ? await search(url, ctx) : json({error: "method"}, 405);
     let m = /^\/v1\/manga\/([0-9a-f-]{36})\/chapters$/.exec(p);
-    if (m) return !UUID.test(m[1]) ? json({error: "bad id"}, 400) : req.method === "GET" ? chapters(m[1], ctx) : json({error: "method"}, 405);
+    if (m) return !UUID.test(m[1]) ? json({error: "bad id"}, 400) : req.method === "GET" ? await chapters(m[1], ctx) : json({error: "method"}, 405);
+    m = /^\/v1\/manga\/cover\/([0-9a-f-]{36})$/.exec(p);
+    if (m) return !UUID.test(m[1]) ? json({error: "bad id"}, 400) : req.method === "GET" ? await cover(env, m[1], url, ctx) : json({error: "method"}, 405);
+    m = /^\/v1\/manga\/page\/([0-9a-f-]{36})\/(\d{1,3})$/.exec(p);
+    if (m) return !UUID.test(m[1]) || +m[2] < 1 ? json({error: "bad page"}, 400) : req.method === "GET" ? await page(env, m[1], +m[2], url, ctx) : json({error: "method"}, 405);
     m = /^\/v1\/manga\/([0-9a-f-]{36})$/.exec(p);
-    if (m) return UUID.test(m[1]) ? follows(req, env, home, m[1]) : json({error: "bad id"}, 400);
+    if (m) return UUID.test(m[1]) ? await follows(req, env, home, m[1]) : json({error: "bad id"}, 400);
     return json({error: "not found"}, 404);
   } catch (e) {
     return new Response(JSON.stringify({error: e.message || "failed"}), {status: e.status || 502, headers: {"content-type": "application/json", "cache-control": "no-store", ...(e.retry ? {"retry-after": String(e.retry)} : {}), ...CORS}});

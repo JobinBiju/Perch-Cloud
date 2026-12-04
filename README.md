@@ -143,10 +143,24 @@ Series a home follows on [MangaDex](https://mangadex.org), for a device that rea
 | `DELETE /v1/manga/<id>` | unfollow: `{"removed": true}` |
 | `GET /v1/manga/search?q=` | `{"items": [{"id", "title", "status", "latest", "cover"}]}` |
 | `GET /v1/manga/<id>/chapters` | `{"items": [{"c", "n", "title", "pages", "t"}]}` |
+| `GET /v1/manga/cover/<id>` | the cover, as a grey picture (below); `?f=jpg` gives a JPEG for a browser |
+| `GET /v1/manga/page/<c>/<i>` | page `i` (from 1) of chapter `c`, as a grey picture |
 
 `<id>` is the series' MangaDex UUID. `t` only grows for an id, and an unfollow leaves a tombstone for 180 days, as on the shelf. Up to 64 series. Titles are English where MangaDex has one, else the romanised Japanese, and keep Latin letters only, because the devices' fonts have nothing else; a `PUT` whose title has none is refused. In a search result `status` is MangaDex's (`ongoing`, `completed`, ...), `latest` its last chapter number when it knows one, and `cover` a path on this service, or `""`.
 
 Chapters are the newest 20 in English that have pages here: chapters MangaDex only links to elsewhere are left out, and where a chapter number was uploaded more than once the newest upload is the one listed. `c` is the chapter's UUID, `n` its number as text (`"12.5"`, or `""` for a one-shot), `t` when it was published, in epoch seconds. Search and chapter answers are kept at the edge for ten minutes. When MangaDex asks for a pause the answer is `429` with `Retry-After`; wait that long.
+
+**Pictures.** MangaDex's pages are progressive JPEGs, which a small device's decoder refuses, and Cloudflare Images cannot write a baseline one through a Worker's binding. So a page (at most 800 pixels wide) and a cover (256) go out as grey pixels that are drawn as they are:
+
+| Bytes | |
+|---|---|
+| 0–1 | `PG` |
+| 2 | bits per pixel: 4 (sixteen greys), or 2 with `?bits=2` (four greys, rounded, not dithered) |
+| 3 | flags; bit 0: the rows are deflated (RFC 1951, no zlib header), asked for with `?z=1` |
+| 4–5, 6–7 | width and height, little-endian |
+| 8– | the rows, top to bottom; each a whole number of bytes, the left pixel in the high bits, 0 black |
+
+Every answer has a `Content-Length`. An 800 × 1148 page is 459 KB at 4 bits and 230 KB at 2, and about 253 KB and 99 KB deflated. A converted picture is kept at the edge for 30 days, since each conversion counts against Cloudflare Images' allowance (5,000 a month are free). Page files come from MangaDex's @Home network: the server it names is kept for ten minutes and asked for again when a page fails, and every fetch is reported back to the network, as its rules require. Add `[images] binding = "IMAGES"` to `wrangler.toml` (it is there already).
 
 MangaDex asks every client for an honest `User-Agent`. It is `PerchSync/1`; set `MANGA_UA` under `[vars]` in `wrangler.toml` to add a contact address of your own.
 

@@ -7,6 +7,10 @@ compatibility_date = "2026-11-01"
 binding = "PERCH"
 id = "12093339313d48868fc2a4cfd9424db2"
 
+# Manga pages are scaled and turned grey for the devices by Cloudflare Images (5,000 conversions a month are free).
+[images]
+binding = "IMAGES"
+
 # The portal page, served from the Worker's address. `./sync-portal.sh` copies it from the Perch OS repository.
 [assets]
 directory = "./portal"
