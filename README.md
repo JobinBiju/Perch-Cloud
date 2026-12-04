@@ -128,6 +128,28 @@ Rules for devices:
 
 Only one home may write to the shelf: the first to upload a file. Another home's key gets `403`, so a stranger who finds the address cannot fill your storage. To hand the shelf to a different key, delete the claim: `bunx wrangler kv key delete shelf:owner --binding PERCH --remote`.
 
+#### Folders
+
+A book on the shelf may sit in a folder. `PUT /v1/shelf/<book.txt>?dir=<name>` files it as it is uploaded, and `PUT /v1/shelf/<book.txt>/dir` with `{"dir": "Name"}` moves a book already there (`""` takes it out of its folder). A name is up to 32 characters, without slashes, and does not start with a dot. In `GET /v1/shelf` a `.txt` item then carries `dir` (left out when it is in no folder) and `dt`, the time of that change. A move changes `dt` and not `t`, so nothing is downloaded again: a device that keeps folders compares `dir` at each check and moves the book and its sidecars to `books/<dir>/`. A device that does not may ignore both.
+
+### Manga
+
+Series a home follows on [MangaDex](https://mangadex.org), for a device that reads them. MangaDex's API answers only its own site, so the portal's search goes through here too.
+
+| Request | Answer |
+|---|---|
+| `GET /v1/manga` | `{"items": [{"id", "title", "t"} \| {"id", "del": 1, "t"}]}` |
+| `PUT /v1/manga/<id>` with `{"title": "..."}` | follow: `{"stored": true, "id", "title", "t"}` |
+| `DELETE /v1/manga/<id>` | unfollow: `{"removed": true}` |
+| `GET /v1/manga/search?q=` | `{"items": [{"id", "title", "status", "latest", "cover"}]}` |
+| `GET /v1/manga/<id>/chapters` | `{"items": [{"c", "n", "title", "pages", "t"}]}` |
+
+`<id>` is the series' MangaDex UUID. `t` only grows for an id, and an unfollow leaves a tombstone for 180 days, as on the shelf. Up to 64 series. Titles are English where MangaDex has one, else the romanised Japanese, and keep Latin letters only, because the devices' fonts have nothing else; a `PUT` whose title has none is refused. In a search result `status` is MangaDex's (`ongoing`, `completed`, ...), `latest` its last chapter number when it knows one, and `cover` a path on this service, or `""`.
+
+Chapters are the newest 20 in English that have pages here: chapters MangaDex only links to elsewhere are left out, and where a chapter number was uploaded more than once the newest upload is the one listed. `c` is the chapter's UUID, `n` its number as text (`"12.5"`, or `""` for a one-shot), `t` when it was published, in epoch seconds. Search and chapter answers are kept at the edge for ten minutes. When MangaDex asks for a pause the answer is `429` with `Retry-After`; wait that long.
+
+MangaDex asks every client for an honest `User-Agent`. It is `PerchSync/1`; set `MANGA_UA` under `[vars]` in `wrangler.toml` to add a contact address of your own.
+
 ### Devices
 
 | Request | Body | Answer |

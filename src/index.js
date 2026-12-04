@@ -20,6 +20,7 @@
 // The portal page itself is served from this Worker as static assets (see wrangler.toml), so it needs no device.
 // <book> is the book's file name on the devices. ch = chapter index, rel/len = bytes into the chapter and its length
 // (devices scale by len, so differently converted copies still land on the same paragraph), t = epoch seconds.
+import { manga } from "./manga.js";
 const CORS = {"access-control-allow-origin": "*", "access-control-allow-methods": "GET, PUT, POST, DELETE, OPTIONS", "access-control-allow-headers": "authorization, content-type"};
 const json = (body, status = 200) => new Response(JSON.stringify(body), {status, headers: {"content-type": "application/json", "cache-control": "no-store", ...CORS}});
 async function homeOf(key) {
@@ -75,7 +76,8 @@ async function shelf(req, env, home, file) {
   if (!file) {
     if (req.method !== "GET") return json({error: "method"}, 405);
     const owner = await env.PERCH.get("shelf:owner");   // owner: whether this key may write (null while nobody has yet)
-    return json({owner: owner ? owner === home : null, items: (await listAll(env, prefix)).filter(k => k.metadata).map(k => ({f: k.name.slice(prefix.length), ...k.metadata}))});
+    const dirs = await shelfDirs(env, home);
+    return json({owner: owner ? owner === home : null, items: (await listAll(env, prefix)).filter(k => k.metadata).map(k => { const f = k.name.slice(prefix.length), d = !k.metadata.del && dirs[f]; return d && d.dir ? {f, ...k.metadata, dir: d.dir, dt: d.t} : d ? {f, ...k.metadata, dt: d.t} : {f, ...k.metadata}; })});
   }
   if (!SHELF_NAME.test(file) || file.includes("..")) return json({error: "bad name"}, 400);
   const name = prefix + file;
@@ -90,6 +92,7 @@ async function shelf(req, env, home, file) {
   if (req.method === "DELETE") {   // a book goes with its sidecars; what is left is a note for the devices to delete theirs
     const stem = file.replace(/\.[a-z]+$/, ""), names = file.endsWith(".txt") ? EXTS.map(e => stem + "." + e) : [file];
     const have = await listAll(env, prefix + stem + ".");   // a .txt the shelf never held is noted as removed too: a book only the devices hold
+    if (file.endsWith(".txt")) await setShelfDir(env, home, file, null, now);
     await Promise.all(names.map(async n => { const k = have.find(k => k.name === prefix + n), m = k && k.metadata || (n === file && n.endsWith(".txt") ? {t: 0} : null); if (m && !m.del) await env.PERCH.put(prefix + n, "", {metadata: {del: 1, t: Math.max(now, m.t + 1)}, expirationTtl: TOMB_DAYS * 86400}); }));
     return json({removed: true});
   }
@@ -104,9 +107,37 @@ async function shelf(req, env, home, file) {
     const head = new TextDecoder().decode(body.slice(0, 400)), m = /^\x02([^\n]*)\n([^\n]*)\n/.exec(head);
     if (m) { meta.title = m[1].slice(0, 120); meta.author = m[2].slice(0, 80); }
   }
+  const q = new URL(req.url).searchParams; let dir;
+  if (q.has("dir") && file.endsWith(".txt")) { dir = cleanDir(q.get("dir")); if (dir === null) return json({error: "a folder name is up to 32 characters, without slashes"}, 400); }
   if (!owner) await env.PERCH.put("shelf:owner", home);
   await env.PERCH.put(name, body, {metadata: meta});
+  if (dir !== undefined) { const d = await setShelfDir(env, home, file, dir, now); return json(d.dir ? {stored: true, f: file, ...meta, dir: d.dir, dt: d.t} : {stored: true, f: file, ...meta, dt: d.t}); }
   return json({stored: true, f: file, ...meta});
+}
+// ---- folders: a book on the shelf may sit in one (books/<dir>/ on a device that keeps folders). They are kept apart
+// from the files, in one small value, because a KV key's metadata cannot change without writing its megabytes again.
+// {file: {dir, t}}: dir "" is "no folder", kept with its time so that a move out of a folder reaches the devices too.
+const cleanDir = v => { const d = String(v ?? "").trim(); return [...d].length > 32 || /[\/\\\u0000-\u001f\u007f]/.test(d) || d.startsWith(".") ? null : d; };
+async function shelfDirs(env, home) { try { return JSON.parse((await env.PERCH.get(home + ":dirs")) || "{}") || {}; } catch (e) { return {}; } }
+async function setShelfDir(env, home, file, dir, now) {   // dir null: the book is gone, forget it
+  const all = await shelfDirs(env, home), cur = all[file];
+  if (dir === null) { if (!cur) return {}; delete all[file]; }
+  else { if (cur && cur.dir === dir) return cur; if (!cur && !dir) return {dir: "", t: 0}; all[file] = {dir, t: Math.max(now, cur ? cur.t + 1 : 0)}; }
+  await env.PERCH.put(home + ":dirs", JSON.stringify(all));
+  return all[file] || {};
+}
+// PUT /v1/shelf/<book.txt>/dir {"dir": "Name"}: file a book under a folder, or under none with ""
+async function shelfDir(req, env, home, file) {
+  if (req.method !== "PUT") return json({error: "method"}, 405);
+  const owner = await env.PERCH.get("shelf:owner");
+  if (owner && owner !== home) return json({error: "this shelf belongs to another home"}, 403);
+  let b; try { b = await req.json(); } catch (e) { return json({error: "bad json"}, 400); }
+  const dir = typeof b?.dir === "string" ? cleanDir(b.dir) : null;
+  if (dir === null) return json({error: "a folder name is up to 32 characters, without slashes"}, 400);
+  const cur = (await listAll(env, home + ":shelf:" + file)).find(k => k.name === home + ":shelf:" + file);
+  if (!cur || !cur.metadata || cur.metadata.del) return json({error: "not on the shelf"}, 404);
+  const d = await setShelfDir(env, home, file, dir, Math.floor(Date.now() / 1000));
+  return json({stored: true, f: file, dir: d.dir || "", dt: d.t || 0});
 }
 // ---- what each device last said about itself, so the portal can list devices it cannot reach
 async function devices(req, env, home, id) {
@@ -150,7 +181,7 @@ async function rename(req, env, home, id) {
 }
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     if (req.method === "OPTIONS") return new Response(null, {status: 204, headers: CORS});
     const url = new URL(req.url);
     if (url.pathname === "/v1/hello") return json({perch: "cloud", shelf: true});   // how the portal page knows it is served from here, not from a device
@@ -165,6 +196,9 @@ export default {
       await Promise.all(names.map(async n => { const items = JSON.parse((await env.PERCH.get(n)) || "[]").filter(i => !i.del); if (items.length) out[n.slice(prefix.length)] = items; }));
       return json(out);
     }
+    const sd = /^\/v1\/shelf\/([^/]{1,64}\.txt)\/dir$/.exec(url.pathname);
+    if (sd) return SHELF_NAME.test(sd[1]) ? shelfDir(req, env, home, sd[1]) : json({error: "bad name"}, 400);
+    if (url.pathname.startsWith("/v1/manga")) return manga(req, env, home, url, ctx);
     const sm = /^\/v1\/shelf(?:\/([^/]{1,64}))?$/.exec(url.pathname);
     if (sm) return shelf(req, env, home, sm[1]);
     const rn = /^\/v1\/dev\/([A-Za-z0-9_-]{1,32})\/name$/.exec(url.pathname);
