@@ -21,7 +21,7 @@ const CORS = {"access-control-allow-origin": "*", "access-control-allow-methods"
 const json = (body, status = 200, cache = "no-store") => new Response(JSON.stringify(body), {status, headers: {"content-type": "application/json", "cache-control": cache, ...CORS}});
 const bytesOut = (b, cache = "no-store") => new Response(b, {headers: {"content-type": "application/octet-stream", "content-length": String(b.byteLength), "cache-control": cache, ...CORS}});
 const fail = (status, message, retry) => { const e = new Error(message); e.status = status; if (retry) e.retry = retry; return e; };
-const MAX_SOURCES = 64, TOMB_DAYS = 180, POSTS = 25, FEED_KEEP = 100, MAX_FEED = 4 << 20, MAX_PICTURE = 12 << 20, VERSION = 1;
+const MAX_SOURCES = 64, TOMB_DAYS = 180, POSTS = 25, FEED_KEEP = 100, MAX_FEED = 4 << 20, FEED_STEP = 6, MAX_PICTURE = 12 << 20, VERSION = 1;
 const ID = /^[0-9a-f]{10}$/, POST = /^(?:\d{1,12}|f[0-9a-f]{11})$/;
 const PIC_W = 416, PIC_H = 672, PIC_MIN = 32;
 
@@ -56,7 +56,7 @@ async function get(url, accept, max) {
   return {bytes: b, type: r.headers.get("content-type") || "", url: r.url || url};
 }
 const getText = async (url, accept, max = MAX_FEED) => { const r = await get(url, accept, max); return {...r, text: new TextDecoder().decode(r.bytes)}; };
-const getJson = async url => { const r = await getText(url, "application/json"); try { return JSON.parse(r.text); } catch (e) { throw fail(502, "that address did not answer as expected"); } };
+const getJson = async (url, max) => { const r = await getText(url, "application/json", max); try { return JSON.parse(r.text); } catch (e) { throw fail(502, "that address did not answer as expected"); } };
 // answers many requests share are kept at the edge for a while: no KV write, and the site is asked less
 async function cached(ctx, key, seconds, make) {
   const k = new Request("https://perch.cache/" + key), hit = await caches.default.match(k).catch(() => null);
@@ -114,7 +114,7 @@ async function search(q, ctx) {
   return cached(ctx, "art/search2/" + encodeURIComponent(q.toLowerCase()), 600, async () => {
     if (/^\S+\.\S+$/.test(q)) try { add(await probe(q)); } catch (e) {}   // an address typed into the search
     try {
-      const j = await getJson("https://substack.com/api/v1/profile/search?query=" + encodeURIComponent(q) + "&page=0");
+      const j = await getJson("https://substack.com/api/v1/profile/search?query=" + encodeURIComponent(q) + "&page=0", 24 << 20);   // its answer carries every writer's whole profile, and runs to megabytes
       for (const r of j.results || []) for (const pub of [r.primary_publication, ...(r.publicationUsers || []).map(x => x.publication)]) {
         if (!pub || !pub.name || !(pub.custom_domain || pub.subdomain) || out.length >= 20) continue;
         const u = publicUrl("https://" + (pub.custom_domain || pub.subdomain + ".substack.com")); if (!u) continue;
@@ -177,12 +177,14 @@ async function substackPosts(src, id, ctx) {
   });
 }
 // A feed's items are converted as they are first seen, and the list is what has been seen: the newest 100.
+// A few a request, the newest first, so that no request does a whole feed's work and each one's writes are saved with
+// the list that names them; a new feed fills in over its first few listings.
 async function feedPosts(env, home, src, id, ctx) {
   const key = home + ":artl:" + id, old = JSON.parse((await env.PERCH.get(key)) || "[]"), have = new Set(old.map(o => o.p));
   let f = null; try { f = parseFeed((await getText(src.url, "application/atom+xml, application/rss+xml, application/xml, text/xml")).text); } catch (e) { if (!old.length) throw e; }
   const fresh = [];
   for (const it of f ? f.items : []) {
-    if (!it.guid || fresh.length >= 25) continue;
+    if (!it.guid || fresh.length >= FEED_STEP) continue;
     const p = "f" + await hex(id + "\n" + it.guid, 11); if (have.has(p)) continue; have.add(p);
     const base = publicUrl(it.link) ? it.link : src.url;
     const r = made(src, {html: it.html, title: unescape(it.title) || "Untitled", by: it.by, base, lang: f.lang});
@@ -205,7 +207,8 @@ async function bundle(env, home, src, id, p) {
   if (src.kind !== "substack" || !/^\d+$/.test(p)) throw fail(404, "no such post");
   let j; try { j = await getJson(src.url + "/api/v1/posts/by-id/" + p); } catch (e) { if (e.status === 502 && / 400$/.test(e.message)) throw fail(404, "no such post"); throw e; }
   const post = j.post || j;   // Substack answers for any publication's post by its number: only this source's own is given
-  if (!post || !post.title || String(post.id) !== p || !String(post.canonical_url || "").startsWith(src.url + "/")) throw fail(404, "no such post");
+  const pub = j.publication || {}, host = new URL(src.url).hostname, hosts = [pub.custom_domain, pub.subdomain && pub.subdomain + ".substack.com", (() => { try { return new URL(post.canonical_url).hostname; } catch (e) { return ""; } })()].filter(Boolean).map(h => String(h).toLowerCase());
+  if (!post || !post.title || String(post.id) !== p || !hosts.includes(host)) throw fail(404, "no such post");
   const r = made(src, {html: post.body_html || "", title: post.title, subtitle: post.subtitle, by: names(post), gate: post.audience !== "everyone", base: src.url, lang: post.language});
   const b = {v: VERSION, text: r.text, pics: r.pics};
   await store(env, key, JSON.stringify(b));
@@ -260,7 +263,7 @@ async function pictureRoute(env, url, ctx) {
   ctx.waitUntil(caches.default.put(k, res.clone()).catch(() => {}));
   return res;
 }
-async function pack(req, env, home, src, id, p, ctx) {
+async function pack(auth, env, home, src, id, p, ctx) {
   const key = home + ":artk:" + id + ":" + p, cur = await env.PERCH.get(key, "arrayBuffer");
   if (cur) return bytesOut(cur);
   const b = await bundle(env, home, src, id, p);
@@ -269,7 +272,7 @@ async function pack(req, env, home, src, id, p, ctx) {
   const one = async u => {
     try {
       if (env.SELF) {
-        const r = await env.SELF.fetch("https://perch.self/v1/articles/pic?u=" + encodeURIComponent(u), {headers: {authorization: req.headers.get("authorization") || ""}});
+        const r = await env.SELF.fetch("https://perch.self/v1/articles/pic?u=" + encodeURIComponent(u), {headers: {authorization: auth}});
         if (r.status === 200) rows.set(u, new Uint8Array(await r.arrayBuffer())); else if (r.status !== 204 && r.status !== 415 && r.status !== 404) whole = false;
       } else { const px = await onePicture(env, u); if (px) rows.set(u, px); }
     } catch (e) { if (e.status !== 415 && e.status !== 404) whole = false; }   // a picture that could not be fetched now may be there next time
@@ -303,7 +306,7 @@ export async function articles(req, env, home, url, ctx) {
     if (req.method !== "GET") return json({error: "method"}, 405);
     const src = await sourceOf(env, home, m[1]); if (!src) return json({error: "not a source you follow"}, 404);
     if (!m[2]) return src.kind === "substack" ? await substackPosts(src, m[1], ctx) : await feedPosts(env, home, src, m[1], ctx);
-    if (m[3] === "pics") return await pack(req, env, home, src, m[1], m[2], ctx);
+    if (m[3] === "pics") return await pack(req.headers.get("authorization") || "Bearer " + (url.searchParams.get("k") || ""), env, home, src, m[1], m[2], ctx);   // each picture's own request carries the key this one came with
     return bytesOut(new TextEncoder().encode((await bundle(env, home, src, m[1], m[2])).text));
   } catch (e) {
     return new Response(JSON.stringify({error: e.message || "failed"}), {status: e.status || 502, headers: {"content-type": "application/json", "cache-control": "no-store", ...(e.retry ? {"retry-after": String(e.retry)} : {}), ...CORS}});
