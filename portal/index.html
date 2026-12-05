@@ -441,7 +441,9 @@ async function cw(path, opt = {}) {
   const r = await fetch(path, {...opt, headers: {authorization: "Bearer " + C.key, ...(opt.headers || {})}});
   if (!r.ok) { let m = ""; try { m = (await r.json()).error; } catch (e) {} const e = new Error(m || "sync service: " + r.status); e.status = r.status; throw e; } return r;
 }
-const nice = f => f.replace(/\.txt$/, "").replace(/[-_]+/g, " ").replace(/^./, c => c.toUpperCase());
+const ART = /^art-([0-9a-f]{1,12})\.txt$/;   // a Sticky keeps an article as a file of this name, and its place and notes go under it
+const artTitle = f => { const m = ART.exec(f); if (!m) return ""; for (const l of Object.values(A.posts)) for (const p of l || []) if (p.p === m[1]) return p.title; return "Article"; };
+const nice = f => artTitle(f) || f.replace(/\.txt$/, "").replace(/[-_]+/g, " ").replace(/^./, c => c.toUpperCase());
 const texts = {};   // a shelf book's chapter titles, read off its text once per upload
 async function cloudApi(path, method) {   // the device API, answered from the Worker
   const u = new URL(path, location.origin), f = u.searchParams.get("file"), as = v => ({json: async () => v});
@@ -472,7 +474,7 @@ async function refreshCloud() {
   Object.assign(S.self, {online: true, paired: true, seen: Date.now(), books: mine.map(f => book(f, pos[f] ? pos[f].pct : -1)), info: {sync: true, books: mine.length, battery: {present: false}, storage: {used}}});
   const devs = {[S.self.id]: S.self};
   for (const r of dv.items) devs[r.id] = {id: r.id, name: r.name, kind: r.kind, type: r.type, report: true, online: false, live: Date.now() - r.t * 1000 < 20 * 60000, paired: true, self: false, seen: r.t * 1000, host: "",
-    info: {books: r.books.length, battery: r.bat == null ? {present: false} : {present: true, pct: r.bat, charging: !!r.charging}, storage: {free: r.free}}, books: r.books.map(b => ({...book(b.f, b.pct), cover: false, going: C.gone[b.f] > r.t - 86400}))};
+    info: {books: r.books.filter(b => !ART.test(b.f)).length, battery: r.bat == null ? {present: false} : {present: true, pct: r.bat, charging: !!r.charging}, storage: {free: r.free}}, books: r.books.filter(b => !ART.test(b.f)).map(b => ({...book(b.f, b.pct), cover: false, going: C.gone[b.f] > r.t - 86400}))};   // an article a device holds is not a book of the library
   S.devs = devs; S.pairFor = null; render();
 }
 const post = (d, path) => d.cloud ? cloudApi(path, "POST") : fetch(withT(d, path), {method: "POST"}).then(async r => { if (!r.ok) { const e = new Error(await r.text() || r.status); e.status = r.status; throw e; } return r; });
@@ -773,9 +775,9 @@ async function loadArticles(force) {
       if (caught || Date.now() - r.at > 90000) delete A.recent[id]; else if (r.del) byId[id] = {id, del: 1}; else if (base) byId[id] = {...base, ...(r.fav === undefined ? {} : {fav: r.fav})};
     }
     A.src = Object.values(byId).filter(x => !x.del).sort((a, b) => (b.fav || 0) - (a.fav || 0) || a.title.localeCompare(b.title)); A.at = Date.now(); A.err = "";
-    try { A.pos = await mj("/v1/pos"); } catch (e) {}   // a post's reading place is kept as "art-<p>"
+    try { A.pos = await mj("/v1/pos"); } catch (e) {}   // a post's reading place is kept as "art-<p>.txt", the file a Sticky keeps it in
     render();
-    for (const f of A.src) { try { A.posts[f.id] = (await mj("/v1/articles/" + f.id + "/posts")).items; } catch (e) { A.posts[f.id] = A.posts[f.id] || []; } if (location.hash === "#/articles") render(); }
+    for (const f of A.src) { try { A.posts[f.id] = (await mj("/v1/articles/" + f.id + "/posts")).items; } catch (e) { A.posts[f.id] = A.posts[f.id] || []; } if (location.hash === "#/articles" || (location.hash.startsWith("#/notes") && N.edit === null)) render(); }
   } catch (e) { A.err = e.status === 403 ? "Articles belong to the home that owns this shelf." : "Could not reach the sync service"; render(); }
 }
 let aqT = 0;
@@ -812,7 +814,7 @@ function articlesView() {
     + (A.res.map(r => `<div class="row2"><span class="mc sq">${r.logo ? `<img alt="" loading="lazy" referrerpolicy="no-referrer" src="${esc(r.logo)}">` : ""}</span><div style="min-width:0"><div class="ti ell">${esc(r.title)}</div><div class="au ell">${esc([r.by, r.about].filter(Boolean).join(" · "))}</div></div>
         <div class="lat hs ell">${esc(hostOf(r.url))}</div><div class="end">${following.has(r.id) ? `<button class="btn fol" disabled>${ic("check", 14)}Following</button>` : `<button class="btn" data-act="afollow" data-id="${esc(r.id)}" data-kind="${esc(r.kind)}" data-url="${esc(r.url)}" data-title="${esc(r.title)}">${ic("plus", 14)}Follow</button>`}</div></div>`).join("")
     || (A.busy ? "" : `<div class="empty">No publication matches that search. Its address can be added with “Add a feed”.</div>`));
-  const place = p => A.pos["art-" + p.p], done = x => x && x.pct >= 99;
+  const place = p => A.pos["art-" + p.p + ".txt"] || A.pos["art-" + p.p], done = x => x && x.pct >= 99;
   const frows = src.map(f => {
     const posts = A.posts[f.id], last = posts && posts[0], open = A.open === f.id;
     const read = (posts || []).map(p => ({p, x: place(p)})).filter(r => r.x), fin = read.filter(r => done(r.x)).length, lastRead = read.sort((a, b) => b.x.t - a.x.t)[0];
@@ -1075,7 +1077,7 @@ function allNotes() {   // bookmarks of one place are shown as one (a device has
   }
   return out;
 }
-function bookOf(file) { return library().find(b => b.file === file) || {file, title: file.replace(/\.txt$/, "").replace(/[-_]+/g, " ").replace(/^./, c => c.toUpperCase()), author: ""}; }
+function bookOf(file) { return library().find(b => b.file === file) || {file, title: nice(file), author: ""}; }
 const day = t => new Date(t * 1000).toLocaleDateString([], {day: "numeric", month: "short"});
 function noteItem(it) {
   const k = kindOf(it), editing = N.edit === it.id;
@@ -1329,8 +1331,8 @@ document.addEventListener("dragover", e => e.preventDefault());
 document.addEventListener("drop", e => { e.preventDefault(); drag = 0; document.body.classList.remove("dragging"); if (S.pairFor || !e.dataTransfer.files.length) return;
   const fs = [...e.dataTransfer.files], cbz = fs.filter(f => /\.(cbz|zip)$/i.test(f.name));
   if (C.on && cbz.length && (location.hash === "#/manga" || cbz.length === fs.length)) { if (location.hash !== "#/manga") location.hash = "#/manga"; openImport(cbz); } else openAdd(e.dataTransfer.files); });
-window.addEventListener("hashchange", () => { S.allCh = false; S.detail = null; N.edit = null; S.fmenu = null; render(); loadNotes(false); if (location.hash === "#/manga") loadManga(false); if (location.hash === "#/articles") loadArticles(false); const m = /^#\/book\/(.+)$/.exec(location.hash); if (m) loadDetail(decodeURIComponent(m[1])); window.scrollTo(0, 0); });
-boot().then(() => { const m = /^#\/book\/(.+)$/.exec(location.hash); if (m && !S.pairFor) loadDetail(decodeURIComponent(m[1])); loadNotes(true); if (location.hash === "#/manga") loadManga(true); if (location.hash === "#/articles") loadArticles(true); });
+window.addEventListener("hashchange", () => { S.allCh = false; S.detail = null; N.edit = null; S.fmenu = null; render(); loadNotes(false); if (location.hash === "#/manga") loadManga(false); if (location.hash === "#/articles" || location.hash.startsWith("#/notes")) loadArticles(false); const m = /^#\/book\/(.+)$/.exec(location.hash); if (m) loadDetail(decodeURIComponent(m[1])); window.scrollTo(0, 0); });
+boot().then(() => { const m = /^#\/book\/(.+)$/.exec(location.hash); if (m && !S.pairFor) loadDetail(decodeURIComponent(m[1])); loadNotes(true); if (location.hash === "#/manga") loadManga(true); if (location.hash === "#/articles" || location.hash.startsWith("#/notes")) loadArticles(true); });
 document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.id === "afeed") { e.preventDefault(); addFeed(); } });
 setInterval(() => { if (!S.pairFor && !S.add && !S.imp && !S.sync && N.edit === null && document.visibilityState === "visible" && (!C.on || Date.now() - C.at > 600000)) { refresh(false); loadNotes(false); } }, 30000);
 </script>

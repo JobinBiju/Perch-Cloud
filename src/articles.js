@@ -8,7 +8,7 @@
 //   GET /v1/articles/<id>/post/<p>/text    the post as Perch book text (see article.js)
 //   GET /v1/articles/<id>/post/<p>/pics    its pictures as a "PI" pack (see the README); 404 when it has none
 // kind is "substack" or "feed". id is ten hex digits made here from the source's address, so search and probe give
-// it and nobody else works it out. p is unique over all sources, since a reading place is kept under "art-<p>": a
+// it and nobody else works it out. p is unique over all sources, since a device keeps a post as art-<p>.txt and its place and notes go under that name: a
 // Substack post is its number, a feed item "f" and eleven hex digits. gate 1: only the public preview can be had.
 // A post is converted once and kept: places and picture anchors are byte offsets, so its bytes must never change.
 // A feed's items are kept as they are first seen (a feed holds only its newest); a Substack post when first asked for.
