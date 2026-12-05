@@ -4,7 +4,7 @@
 //   PUT /v1/articles/<id>  {kind, url, title, fav}   follow, or change (just {fav} stars one); DELETE unfollows
 //   GET /v1/articles/search?q=             Substack publications: {items: [{id, kind, title, url, by, about, logo}]}
 //   GET /v1/articles/probe?url=            what is at an address: one such item, or 404; a writer's profile gives their publication
-//   GET /v1/articles/<id>/posts            newest first, up to 25: {items: [{p, title, by, date, words, pics, gate}]}; pics -1: not known
+//   GET /v1/articles/<id>/posts            newest first, up to 25: {items: [{p, title, by, date, words, pics, gate, sub?}]}; pics -1: not known; sub: the subtitle, when there is one
 //   GET /v1/articles/<id>/post/<p>/text    the post as Perch book text (see article.js)
 //   GET /v1/articles/<id>/post/<p>/pics    its pictures as a "PI" pack (see the README); 404 when it has none
 // kind is "substack" or "feed". id is ten hex digits made here from the source's address, so search and probe give
@@ -28,6 +28,13 @@ const PIC_W = 416, PIC_H = 672, PIC_MIN = 32;
 let hyphReady = false;
 const hyphenate = s => { if (!hyphReady) { BC.setHyphenationPatterns(HYPH); hyphReady = true; } return BC.hyphenate(s); };
 const line = (v, n) => BC.title(unescape(String(v || "").replace(/<[^>]+>/g, " "))).replace(/[\x00-\x1f]/g, " ").replace(/\s+/g, " ").trim().slice(0, n);   // what a device's fonts can draw
+// a post's subtitle for the list: one line, at most 200 bytes, cut at a word; "" when there is none worth showing
+function subOf(v, title) {
+  let t = line(v, 400); if (!t || /^\.+$/.test(t) || t.toLowerCase() === String(title || "").toLowerCase()) return "";
+  const enc = new TextEncoder(); if (enc.encode(t).length <= 200) return t;
+  while (enc.encode(t).length > 197) t = t.slice(0, -1);
+  return t.replace(/\s+\S*$/, "").replace(/[\s,;:.-]+$/, "") + "...";
+}
 async function hex(s, n) { const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)); return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, "0")).join("").slice(0, n); }
 const keysOf = async (env, prefix) => { const out = []; let cursor; do { const l = await env.PERCH.list({prefix, cursor}); out.push(...l.keys); cursor = l.list_complete ? null : l.cursor; } while (cursor); return out; };
 async function store(env, key, value, options) {   // KV's free plan allows 1,000 writes a day; past that the answer says so
@@ -79,7 +86,8 @@ function parseFeed(xml) {
     const x = m[0], link = linkOf(x), when = Date.parse(field(x, "pubDate") || field(x, "published") || field(x, "updated") || field(x, "dc:date")) / 1000;
     feed.items.push({guid: (field(x, "guid") || field(x, "id") || link).trim(), link, title: field(x, "title"), date: when > 0 ? Math.floor(when) : 0,
       by: field(x, "dc:creator") || field(/<author\b[\s\S]*?<\/author>/i.exec(x)?.[0] || "", "name") || field(x, "author"),
-      html: field(x, "content:encoded") || field(x, "content") || field(x, "description") || field(x, "summary")});
+      html: field(x, "content:encoded") || field(x, "content") || field(x, "description") || field(x, "summary"),
+      sum: field(x, "content:encoded") || field(x, "content") ? field(x, "description") || field(x, "summary") : ""});   // a summary beside a fuller body
     if (feed.items.length >= 60) break;
   }
   return feed;
@@ -175,16 +183,17 @@ async function sources(req, env, home, id, ctx) {
 // ---- posts
 const PREVIEW = "Only the preview of this post is public. The rest is for the publication's subscribers.";
 const made = (src, o) => convert(o.html, {title: o.title, subtitle: o.subtitle, author: [line(o.by, 80), src.title].filter(Boolean).join(" · "), note: o.gate ? PREVIEW : "", base: o.base, clean: BC.clean, hyphenate: o.lang && !o.lang.startsWith("en") ? null : hyphenate});
+const short = (v, title) => line(v, 400).length <= 200 ? subOf(v, title) : "";   // a feed's summary is a subtitle only when it is short: a long one is the article over again
 const countPics = html => Math.min(MAX_PICS, (String(html || "").match(/<img\b/gi) || []).length);
 const names = p => (p.publishedBylines || []).map(b => b && b.name).filter(Boolean).join(", ");
 async function substackPosts(src, id, ctx) {
-  return cached(ctx, "art/posts2/" + id, 600, async () => {
+  return cached(ctx, "art/posts3/" + id, 600, async () => {
     // the list itself has no post's words, so how many pictures each has is counted in the publication's feed, which
     // carries its newest twenty whole; for the rest, and for what the feed leaves out, pics is -1: not known
     const [j, feed] = await Promise.all([getJson(src.url + "/api/v1/archive?sort=new&limit=" + POSTS), getText(src.url + "/feed", "application/rss+xml, application/xml, text/xml").then(r => parseFeed(r.text)).catch(() => null)]);
     const list = Array.isArray(j) ? j : j.posts || [], seen = new Map((feed ? feed.items : []).map(it => [it.link.replace(/[?#].*$/, ""), countPics(it.html)]));
     return json({items: list.filter(p => p && p.id && p.title).slice(0, POSTS).map(p => ({p: String(p.id), title: line(p.title, 160), by: line(names(p), 80), date: Math.floor(Date.parse(p.post_date) / 1000) || 0,
-      words: p.wordcount | 0, pics: p.audience === "everyone" && seen.has(p.canonical_url) ? seen.get(p.canonical_url) : -1, gate: p.audience === "everyone" ? 0 : 1}))});
+      words: p.wordcount | 0, pics: p.audience === "everyone" && seen.has(p.canonical_url) ? seen.get(p.canonical_url) : -1, gate: p.audience === "everyone" ? 0 : 1, ...(subOf(p.subtitle, p.title) ? {sub: subOf(p.subtitle, p.title)} : {})}))});
   });
 }
 // A feed's items are converted as they are first seen, and the list is what has been seen: the newest 100.
@@ -200,7 +209,7 @@ async function feedPosts(env, home, src, id, ctx) {
     const base = publicUrl(it.link) ? it.link : src.url;
     const r = made(src, {html: it.html, title: unescape(it.title) || "Untitled", by: it.by, base, lang: f.lang});
     await store(env, home + ":artb:" + id + ":" + p, JSON.stringify({v: VERSION, text: r.text, pics: r.pics}));
-    fresh.push({p, title: line(it.title, 160) || "Untitled", by: line(it.by, 80), date: it.date || Math.floor(Date.now() / 1000), words: r.words, pics: r.pics.length, gate: 0});
+    fresh.push({p, title: line(it.title, 160) || "Untitled", by: line(it.by, 80), date: it.date || Math.floor(Date.now() / 1000), words: r.words, pics: r.pics.length, gate: 0, ...(short(it.sum, it.title) ? {sub: short(it.sum, it.title)} : {})});
   }
   let all = old;
   if (fresh.length) {
