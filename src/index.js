@@ -17,10 +17,12 @@
 //   GET /v1/shelf/<file>    the bytes
 //   PUT /v1/dev/<id>        a device's report of itself; GET /v1/dev lists them, for the portal
 //   PUT /v1/dev/<id>/name   {name}: rename a device; its next report's answer carries {rename} until it reports that name
+//   /v1/manga...            manga, in manga.js;  /v1/articles...  publications and their posts, in articles.js
 // The portal page itself is served from this Worker as static assets (see wrangler.toml), so it needs no device.
 // <book> is the book's file name on the devices. ch = chapter index, rel/len = bytes into the chapter and its length
 // (devices scale by len, so differently converted copies still land on the same paragraph), t = epoch seconds.
 import { manga } from "./manga.js";
+import { articles } from "./articles.js";
 const CORS = {"access-control-allow-origin": "*", "access-control-allow-methods": "GET, PUT, POST, DELETE, OPTIONS", "access-control-allow-headers": "authorization, content-type"};
 const json = (body, status = 200) => new Response(JSON.stringify(body), {status, headers: {"content-type": "application/json", "cache-control": "no-store", ...CORS}});
 async function homeOf(key) {
@@ -204,6 +206,7 @@ export default {
     const sd = /^\/v1\/shelf\/([^/]{1,64}\.txt)\/dir$/.exec(url.pathname);
     if (sd) return SHELF_NAME.test(sd[1]) ? shelfDir(req, env, home, sd[1]) : json({error: "bad name"}, 400);
     if (url.pathname.startsWith("/v1/manga")) return manga(req, env, home, url, ctx);
+    if (url.pathname.startsWith("/v1/articles")) return articles(req, env, home, url, ctx);
     const sm = /^\/v1\/shelf(?:\/([^/]{1,64}))?$/.exec(url.pathname);
     if (sm) return shelf(req, env, home, sm[1]);
     const rn = /^\/v1\/dev\/([A-Za-z0-9_-]{1,32})\/name$/.exec(url.pathname);

@@ -1,0 +1,310 @@
+// Articles: publications a home follows (Substack, or any RSS or Atom feed), and their posts as text a Perch reads.
+// A device cannot parse a web page and a browser cannot ask Substack (no CORS), so it all goes through here.
+//   GET /v1/articles                       the sources followed: {items: [{id, kind, title, url, fav, t} | {id, del: 1, t}]}
+//   PUT /v1/articles/<id>  {kind, url, title, fav}   follow, or change (just {fav} stars one); DELETE unfollows
+//   GET /v1/articles/search?q=             Substack publications: {items: [{id, kind, title, url, by, about, logo}]}
+//   GET /v1/articles/probe?url=            what is at an address: one such item, or 404
+//   GET /v1/articles/<id>/posts            newest first, up to 25: {items: [{p, title, by, date, words, pics, gate}]}; pics -1: not known
+//   GET /v1/articles/<id>/post/<p>/text    the post as Perch book text (see article.js)
+//   GET /v1/articles/<id>/post/<p>/pics    its pictures as a "PI" pack (see the README); 404 when it has none
+// kind is "substack" or "feed". id is ten hex digits made here from the source's address, so search and probe give
+// it and nobody else works it out. p is unique over all sources, since a reading place is kept under "art-<p>": a
+// Substack post is its number, a feed item "f" and eleven hex digits. gate 1: only the public preview can be had.
+// A post is converted once and kept: places and picture anchors are byte offsets, so its bytes must never change.
+// A feed's items are kept as they are first seen (a feed holds only its newest); a Substack post when first asked for.
+// These routes fetch from other sites and store what they make, so they are the shelf owner's alone.
+import BC from "../portal/convert.js";
+import HYPH from "../portal/hyph-en-us.txt";
+import { convert, unescape, MAX_PICS } from "./article.js";
+const UA = "PerchSync/1";
+const CORS = {"access-control-allow-origin": "*", "access-control-allow-methods": "GET, PUT, POST, DELETE, OPTIONS", "access-control-allow-headers": "authorization, content-type"};
+const json = (body, status = 200, cache = "no-store") => new Response(JSON.stringify(body), {status, headers: {"content-type": "application/json", "cache-control": cache, ...CORS}});
+const bytesOut = (b, cache = "no-store") => new Response(b, {headers: {"content-type": "application/octet-stream", "content-length": String(b.byteLength), "cache-control": cache, ...CORS}});
+const fail = (status, message, retry) => { const e = new Error(message); e.status = status; if (retry) e.retry = retry; return e; };
+const MAX_SOURCES = 64, TOMB_DAYS = 180, POSTS = 25, FEED_KEEP = 100, MAX_FEED = 4 << 20, MAX_PICTURE = 12 << 20, VERSION = 1;
+const ID = /^[0-9a-f]{10}$/, POST = /^(?:\d{1,12}|f[0-9a-f]{11})$/;
+const PIC_W = 416, PIC_H = 672, PIC_MIN = 32;
+
+let hyphReady = false;
+const hyphenate = s => { if (!hyphReady) { BC.setHyphenationPatterns(HYPH); hyphReady = true; } return BC.hyphenate(s); };
+const line = (v, n) => BC.title(unescape(String(v || "").replace(/<[^>]+>/g, " "))).replace(/[\x00-\x1f]/g, " ").replace(/\s+/g, " ").trim().slice(0, n);   // what a device's fonts can draw
+async function hex(s, n) { const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)); return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, "0")).join("").slice(0, n); }
+const keysOf = async (env, prefix) => { const out = []; let cursor; do { const l = await env.PERCH.list({prefix, cursor}); out.push(...l.keys); cursor = l.list_complete ? null : l.cursor; } while (cursor); return out; };
+async function store(env, key, value, options) {   // KV's free plan allows 1,000 writes a day; past that the answer says so
+  try { await env.PERCH.put(key, value, options); }
+  catch (e) { if (/limit|quota|exceeded|429/i.test(String(e && e.message))) throw fail(429, "the service's storage writes for today are used up; try again after midnight UTC", 3600); throw e; }
+}
+
+// An address a home may name: a public web address, nothing on a private network or by number
+function publicUrl(v) {
+  let s = String(v || "").trim(); if (!s || s.length > 600) return null;
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(s)) s = "https://" + s;
+  let u; try { u = new URL(s); } catch (e) { return null; }
+  const h = u.hostname.toLowerCase();
+  if ((u.protocol !== "https:" && u.protocol !== "http:") || u.username || u.password || (u.port && u.port !== "443" && u.port !== "80")) return null;
+  if (!h.includes(".") || /^[\d.]+$/.test(h) || h.includes(":") || /(^|\.)(localhost|local|internal|lan|home|arpa|test|invalid|onion)$/.test(h)) return null;
+  u.hash = "";
+  return u;
+}
+const idOf = url => hex(url, 10);
+async function get(url, accept, max) {
+  let r; try { r = await fetch(url, {headers: {"user-agent": UA, accept}, redirect: "follow"}); } catch (e) { throw fail(502, "that address did not answer"); }
+  if (r.status === 429) throw fail(429, "that site is busy", r.headers.get("retry-after") || "60");
+  if (!r.ok) throw fail(r.status === 404 ? 404 : 502, "that address answered " + r.status);
+  if (+r.headers.get("content-length") > max) throw fail(502, "that answer is too large");
+  const b = await r.arrayBuffer(); if (b.byteLength > max) throw fail(502, "that answer is too large");
+  return {bytes: b, type: r.headers.get("content-type") || "", url: r.url || url};
+}
+const getText = async (url, accept, max = MAX_FEED) => { const r = await get(url, accept, max); return {...r, text: new TextDecoder().decode(r.bytes)}; };
+const getJson = async url => { const r = await getText(url, "application/json"); try { return JSON.parse(r.text); } catch (e) { throw fail(502, "that address did not answer as expected"); } };
+// answers many requests share are kept at the edge for a while: no KV write, and the site is asked less
+async function cached(ctx, key, seconds, make) {
+  const k = new Request("https://perch.cache/" + key), hit = await caches.default.match(k).catch(() => null);
+  if (hit) return hit;
+  const res = await make();
+  if (res.status === 200) { const c = res.clone(); c.headers.set("cache-control", "public, max-age=" + seconds); ctx.waitUntil(caches.default.put(k, c).catch(() => {})); }
+  return res;
+}
+
+// ---- feeds: RSS 2 and Atom, read with patterns (a Worker has no XML parser)
+const field = (x, tag) => { const m = new RegExp("<" + tag + "\\b([^>]*)>([\\s\\S]*?)</" + tag + ">", "i").exec(x); if (!m) return ""; const c = /^\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*$/.exec(m[2]); return c ? c[1] : /type\s*=\s*["']xhtml["']/i.test(m[1]) ? m[2] : unescape(m[2]); };
+const linkOf = x => { const a = /<link\b[^>]*\brel\s*=\s*["']alternate["'][^>]*\bhref\s*=\s*["']([^"']+)["']/i.exec(x) || /<link\b(?![^>]*\brel\s*=\s*["'](?:self|hub|enclosure|replies)["'])[^>]*\bhref\s*=\s*["']([^"']+)["']/i.exec(x); return a ? unescape(a[1]) : field(x, "link").trim(); };
+function parseFeed(xml) {
+  if (!/<(rss|feed|rdf:RDF)\b/i.test(xml.slice(0, 2000))) return null;
+  const first = xml.search(/<(item|entry)\b/i), top = first < 0 ? xml : xml.slice(0, first);
+  const feed = {title: field(top, "title"), about: field(top, "description") || field(top, "subtitle"), link: linkOf(top), substack: /<generator>\s*Substack\s*<\/generator>/i.test(top),
+    by: field(top, "copyright") || field(/<author\b[\s\S]*?<\/author>/i.exec(top)?.[0] || "", "name"), logo: field(/<image\b[\s\S]*?<\/image>/i.exec(top)?.[0] || "", "url").trim() || field(top, "icon").trim() || field(top, "logo").trim(),
+    lang: (field(top, "language") || /xml:lang\s*=\s*["']([^"']+)/i.exec(top)?.[1] || "en").trim().toLowerCase(), items: []};
+  for (const m of xml.matchAll(/<(item|entry)\b[\s\S]*?<\/\1>/gi)) {
+    const x = m[0], link = linkOf(x), when = Date.parse(field(x, "pubDate") || field(x, "published") || field(x, "updated") || field(x, "dc:date")) / 1000;
+    feed.items.push({guid: (field(x, "guid") || field(x, "id") || link).trim(), link, title: field(x, "title"), date: when > 0 ? Math.floor(when) : 0,
+      by: field(x, "dc:creator") || field(/<author\b[\s\S]*?<\/author>/i.exec(x)?.[0] || "", "name") || field(x, "author"),
+      html: field(x, "content:encoded") || field(x, "content") || field(x, "description") || field(x, "summary")});
+    if (feed.items.length >= 60) break;
+  }
+  return feed;
+}
+
+// ---- what is at an address: a Substack publication, a feed, or a page that names its feed
+async function substackAt(origin) {   // the publication at this origin, or null
+  let f; try { f = parseFeed((await getText(origin + "/feed", "application/rss+xml, application/xml, text/xml")).text); } catch (e) { return null; }
+  if (!f || !f.substack) return null;
+  let url = origin; try { const l = publicUrl(f.link); if (l) url = l.origin; } catch (e) {}
+  return {id: await idOf(url), kind: "substack", title: line(f.title, 120), url, by: line(f.by, 80), about: line(f.about, 200), logo: f.logo.slice(0, 600)};
+}
+async function probe(raw) {
+  const u = publicUrl(raw); if (!u) throw fail(400, "that is not a web address");
+  if (u.pathname === "/" || /\.substack\.com$/.test(u.hostname) && !/feed|rss|atom|xml/i.test(u.pathname)) { const s = await substackAt(u.origin); if (s) return s; }
+  let r = await getText(u.href, "application/atom+xml, application/rss+xml, application/xml, text/xml, text/html;q=0.8"), f = parseFeed(r.text), at = u.href;
+  if (!f) {   // a page: the feed it names
+    const m = /<link\b[^>]*\btype\s*=\s*["']application\/(?:rss|atom)\+xml["'][^>]*>/i.exec(r.text), href = m && /\bhref\s*=\s*["']([^"']+)["']/i.exec(m[0]);
+    const next = href && publicUrl(new URL(unescape(href[1]), r.url).href);
+    if (!next) throw fail(404, "no feed was found at that address");
+    r = await getText(next.href, "application/atom+xml, application/rss+xml, application/xml, text/xml"); f = parseFeed(r.text); at = next.href;
+    if (!f) throw fail(404, "no feed was found at that address");
+  }
+  if (f.substack) { const o = publicUrl(f.link); const s = o && await substackAt(o.origin); if (s) return s; }
+  return {id: await idOf(at), kind: "feed", title: line(f.title, 120) || new URL(at).hostname, url: at, by: line(f.by, 80), about: line(f.about, 200), logo: /^https?:/.test(f.logo) ? f.logo.slice(0, 600) : ""};
+}
+// Substack's own search for publications answers nothing, so this goes by its search for writers and lists what they publish
+async function search(q, ctx) {
+  q = String(q || "").trim().slice(0, 100); if (!q) return json({items: []});
+  const out = [], seen = new Set(), add = it => { if (it && it.title && !seen.has(it.id)) { seen.add(it.id); out.push(it); } };
+  return cached(ctx, "art/search/" + encodeURIComponent(q.toLowerCase()), 600, async () => {
+    if (/^\S+\.\S+$/.test(q)) try { add(await probe(q)); } catch (e) {}   // an address typed into the search
+    try {
+      const j = await getJson("https://substack.com/api/v1/profile/search?query=" + encodeURIComponent(q) + "&page=0");
+      for (const r of j.results || []) for (const pub of [r.primary_publication, ...(r.publicationUsers || []).map(x => x.publication)]) {
+        if (!pub || !pub.name || !(pub.custom_domain || pub.subdomain) || out.length >= 20) continue;
+        const u = publicUrl("https://" + (pub.custom_domain || pub.subdomain + ".substack.com")); if (!u) continue;
+        add({id: await idOf(u.origin), kind: "substack", title: line(pub.name, 120), url: u.origin, by: line(pub.author_id === r.id || !pub.author_id ? r.name : "", 80), about: line(pub.hero_text || (pub.author_id === r.id ? r.bio : ""), 200), logo: String(pub.logo_url || "").slice(0, 600)});
+      }
+    } catch (e) { if (!out.length) throw e; }
+    return json({items: out});
+  });
+}
+
+// ---- the sources a home follows: one key each, the facts in its metadata, so the list reads no values
+const shown = it => it.del ? {id: it.id, del: 1, t: it.t} : {id: it.id, kind: it.kind, title: it.title, url: it.url, fav: it.fav ? 1 : 0, t: it.t};   // flat, and in this order
+const sourceOf = async (env, home, id) => { const m = (await env.PERCH.getWithMetadata(home + ":art:" + id)).metadata; return m && !m.del ? m : null; };
+async function clearSource(env, home, id) { for (const pre of [":artb:", ":artk:"]) for (const k of await keysOf(env, home + pre + id + ":")) await env.PERCH.delete(k.name); await env.PERCH.delete(home + ":artl:" + id); }
+async function sources(req, env, home, id, ctx) {
+  const prefix = home + ":art:", now = Math.floor(Date.now() / 1000);
+  if (!id) {
+    if (req.method !== "GET") return json({error: "method"}, 405);
+    return json({items: (await keysOf(env, prefix)).filter(k => k.metadata).map(k => shown({id: k.name.slice(prefix.length), ...k.metadata})).sort((a, b) => a.id < b.id ? -1 : 1)});
+  }
+  if (req.method !== "PUT" && req.method !== "DELETE") return json({error: "method"}, 405);
+  const cur = (await env.PERCH.getWithMetadata(prefix + id)).metadata, t = Math.max(now, cur ? cur.t + 1 : 0);   // t only grows, so every device sees the change
+  if (req.method === "DELETE") {
+    if (cur && !cur.del) { await store(env, prefix + id, "", {metadata: {del: 1, t}, expirationTtl: TOMB_DAYS * 86400}); ctx.waitUntil(clearSource(env, home, id).catch(() => {})); }
+    return json({removed: true});
+  }
+  let b; try { b = await req.json(); } catch (e) { return json({error: "bad json"}, 400); }
+  const live = cur && !cur.del ? cur : null;
+  let meta;
+  if (live && b.url === undefined) meta = {...live};   // a change to one that is followed: its star or its name
+  else {
+    const kind = b.kind === "substack" || b.kind === "feed" ? b.kind : null, u = publicUrl(b.url);
+    if (!kind || !u) return json({error: "a kind and a web address are required"}, 400);
+    const url = kind === "substack" ? u.origin : u.href;
+    if (await idOf(url) !== id) return json({error: "that id is not this address's; ask /v1/articles/probe for it"}, 400);
+    if (!live && (await keysOf(env, prefix)).filter(k => k.metadata && !k.metadata.del).length >= MAX_SOURCES) return json({error: "too many sources"}, 409);
+    meta = {kind, url, title: live ? live.title : "", fav: live ? live.fav || 0 : 0};
+  }
+  if (b.title !== undefined || !meta.title) meta.title = line(b.title, 120) || meta.title || new URL(meta.url).hostname;
+  if (b.fav !== undefined) meta.fav = b.fav ? 1 : 0;
+  if (live && live.title === meta.title && (live.fav || 0) === meta.fav && live.url === meta.url) return json({stored: true, ...shown({id, ...live})});
+  meta.t = t;
+  await store(env, prefix + id, "", {metadata: meta});
+  return json({stored: true, ...shown({id, ...meta})});
+}
+
+// ---- posts
+const PREVIEW = "Only the preview of this post is public. The rest is for the publication's subscribers.";
+const made = (src, o) => convert(o.html, {title: o.title, subtitle: o.subtitle, author: [line(o.by, 80), src.title].filter(Boolean).join(" · "), note: o.gate ? PREVIEW : "", base: o.base, clean: BC.clean, hyphenate: o.lang && !o.lang.startsWith("en") ? null : hyphenate});
+const countPics = html => Math.min(MAX_PICS, (String(html || "").match(/<img\b/gi) || []).length);
+const names = p => (p.publishedBylines || []).map(b => b && b.name).filter(Boolean).join(", ");
+async function substackPosts(src, id, ctx) {
+  return cached(ctx, "art/posts2/" + id, 600, async () => {
+    // the list itself has no post's words, so how many pictures each has is counted in the publication's feed, which
+    // carries its newest twenty whole; for the rest, and for what the feed leaves out, pics is -1: not known
+    const [j, feed] = await Promise.all([getJson(src.url + "/api/v1/archive?sort=new&limit=" + POSTS), getText(src.url + "/feed", "application/rss+xml, application/xml, text/xml").then(r => parseFeed(r.text)).catch(() => null)]);
+    const list = Array.isArray(j) ? j : j.posts || [], seen = new Map((feed ? feed.items : []).map(it => [it.link.replace(/[?#].*$/, ""), countPics(it.html)]));
+    return json({items: list.filter(p => p && p.id && p.title).slice(0, POSTS).map(p => ({p: String(p.id), title: line(p.title, 160), by: line(names(p), 80), date: Math.floor(Date.parse(p.post_date) / 1000) || 0,
+      words: p.wordcount | 0, pics: p.audience === "everyone" && seen.has(p.canonical_url) ? seen.get(p.canonical_url) : -1, gate: p.audience === "everyone" ? 0 : 1}))});
+  });
+}
+// A feed's items are converted as they are first seen, and the list is what has been seen: the newest 100.
+async function feedPosts(env, home, src, id, ctx) {
+  const key = home + ":artl:" + id, old = JSON.parse((await env.PERCH.get(key)) || "[]"), have = new Set(old.map(o => o.p));
+  let f = null; try { f = parseFeed((await getText(src.url, "application/atom+xml, application/rss+xml, application/xml, text/xml")).text); } catch (e) { if (!old.length) throw e; }
+  const fresh = [];
+  for (const it of f ? f.items : []) {
+    if (!it.guid || fresh.length >= 25) continue;
+    const p = "f" + await hex(id + "\n" + it.guid, 11); if (have.has(p)) continue; have.add(p);
+    const base = publicUrl(it.link) ? it.link : src.url;
+    const r = made(src, {html: it.html, title: unescape(it.title) || "Untitled", by: it.by, base, lang: f.lang});
+    await store(env, home + ":artb:" + id + ":" + p, JSON.stringify({v: VERSION, text: r.text, pics: r.pics}));
+    fresh.push({p, title: line(it.title, 160) || "Untitled", by: line(it.by, 80), date: it.date || Math.floor(Date.now() / 1000), words: r.words, pics: r.pics.length, gate: 0});
+  }
+  let all = old;
+  if (fresh.length) {
+    all = fresh.concat(old).sort((a, b) => b.date - a.date);
+    const gone = all.slice(FEED_KEEP); all = all.slice(0, FEED_KEEP);
+    await store(env, key, JSON.stringify(all));
+    if (gone.length) ctx.waitUntil(Promise.all(gone.flatMap(g => [env.PERCH.delete(home + ":artb:" + id + ":" + g.p), env.PERCH.delete(home + ":artk:" + id + ":" + g.p)])).catch(() => {}));
+  }
+  return json({items: all.slice(0, POSTS)});
+}
+// a post's stored text and picture places; a Substack post is fetched and converted the first time
+async function bundle(env, home, src, id, p) {
+  const key = home + ":artb:" + id + ":" + p, cur = await env.PERCH.get(key);
+  if (cur) return JSON.parse(cur);
+  if (src.kind !== "substack" || !/^\d+$/.test(p)) throw fail(404, "no such post");
+  let j; try { j = await getJson(src.url + "/api/v1/posts/by-id/" + p); } catch (e) { if (e.status === 502 && / 400$/.test(e.message)) throw fail(404, "no such post"); throw e; }
+  const post = j.post || j;   // Substack answers for any publication's post by its number: only this source's own is given
+  if (!post || !post.title || String(post.id) !== p || !String(post.canonical_url || "").startsWith(src.url + "/")) throw fail(404, "no such post");
+  const r = made(src, {html: post.body_html || "", title: post.title, subtitle: post.subtitle, by: names(post), gate: post.audience !== "everyone", base: src.url, lang: post.language});
+  const b = {v: VERSION, text: r.text, pics: r.pics};
+  await store(env, key, JSON.stringify(b));
+  return b;
+}
+
+// ---- pictures: the "PI" pack a book's pictures come in (the layout is in the README). Each picture is scaled to
+// fit the portrait page and dithered to four greys. That is the costly part, so every picture is made by its own
+// request to this Worker (the SELF binding) and kept at the edge; the pack is put together from them and stored.
+function packbits(row, out) {
+  const n = row.length; let i = 0;
+  while (i < n) {
+    let j = i + 1; while (j < n && row[j] === row[i] && j - i < 128) j++;
+    if (j - i >= 3) { out.push(257 - (j - i), row[i]); i = j; continue; }
+    let k = i; while (k < n && k - i < 128 && !(k + 2 < n && row[k] === row[k + 1] && row[k] === row[k + 2])) k++;
+    out.push(k - i - 1); for (let q = i; q < k; q++) out.push(row[q]); i = k;
+  }
+}
+// one picture: width, height (16 bits, little-endian), then its packed rows; null when it is too small to be one
+async function onePicture(env, src) {
+  const got = await get(src, "image/jpeg, image/png, image/webp, image/gif;q=0.8, */*;q=0.5", MAX_PICTURE);
+  let info; try { info = await env.IMAGES.info(new Blob([got.bytes]).stream()); } catch (e) { throw fail(415, "not a picture"); }
+  if (!info.width || !info.height) throw fail(415, "not a picture");
+  if (info.width < PIC_MIN || info.height < PIC_MIN) return null;
+  const k = Math.min(1, PIC_W / info.width, PIC_H / info.height), ew = Math.max(1, Math.round(info.width * k)), eh = Math.max(1, Math.round(info.height * k));
+  const raw = new Uint8Array(await (await env.IMAGES.input(new Blob([got.bytes]).stream()).transform({width: PIC_W, height: PIC_H, fit: "scale-down", saturation: 0, background: "#ffffff"}).output({format: "rgb"})).response().arrayBuffer());
+  let w = 0, h = 0;   // the binding does not say what size it made: it is the one near ours that the bytes fit
+  for (const dw of [0, -1, 1, -2, 2]) { for (const dh of [0, -1, 1, -2, 2]) if ((ew + dw) * (eh + dh) * 3 === raw.length) { w = ew + dw; h = eh + dh; break; } if (w) break; }
+  if (!w) throw fail(502, "unexpected picture size");
+  const lum = new Float32Array(w * h);
+  for (let i = 0, p = 0; i < w * h; i++, p += 3) { const v = (raw[p] - 16) * 255 / 216; lum[i] = v < 0 ? 0 : v > 255 ? 255 : v; }   // near-white to paper, near-black to ink
+  const stride = (w + 3) >> 2, row = new Uint8Array(stride), data = [w & 255, w >> 8, h & 255, h >> 8];
+  for (let y = 0; y < h; y++) {   // Floyd-Steinberg to four greys
+    row.fill(0xFF);
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x, old = lum[i], q = old < 42.5 ? 0 : old < 127.5 ? 1 : old < 212.5 ? 2 : 3, e = old - q * 85;
+      if (x + 1 < w) lum[i + 1] += e * 7 / 16;
+      if (y + 1 < h) { if (x > 0) lum[i + w - 1] += e * 3 / 16; lum[i + w] += e * 5 / 16; if (x + 1 < w) lum[i + w + 1] += e / 16; }
+      const sh = (3 - (x & 3)) * 2; row[x >> 2] = (row[x >> 2] & ~(3 << sh)) | (q << sh);
+    }
+    packbits(row, data);
+  }
+  return new Uint8Array(data);
+}
+// GET /v1/articles/pic?u=: one picture's rows, for the pack. 204 for one too small to keep.
+async function pictureRoute(env, url, ctx) {
+  const u = publicUrl(url.searchParams.get("u")); if (!u) return json({error: "bad address"}, 400);
+  const k = new Request("https://perch.cache/art/pic1/" + await hex(u.href, 40)), hit = await caches.default.match(k).catch(() => null);
+  if (hit) return hit;
+  const px = await onePicture(env, u.href);
+  const res = px ? new Response(px, {headers: {"content-type": "application/octet-stream", "content-length": String(px.byteLength), "cache-control": "public, max-age=2592000, immutable"}}) : new Response(null, {status: 204, headers: {"cache-control": "public, max-age=2592000"}});
+  ctx.waitUntil(caches.default.put(k, res.clone()).catch(() => {}));
+  return res;
+}
+async function pack(req, env, home, src, id, p, ctx) {
+  const key = home + ":artk:" + id + ":" + p, cur = await env.PERCH.get(key, "arrayBuffer");
+  if (cur) return bytesOut(cur);
+  const b = await bundle(env, home, src, id, p);
+  if (!b.pics.length) return json({error: "this post has no pictures"}, 404);
+  const urls = [...new Set(b.pics.map(x => x.url))], rows = new Map(); let whole = true;
+  const one = async u => {
+    try {
+      if (env.SELF) {
+        const r = await env.SELF.fetch("https://perch.self/v1/articles/pic?u=" + encodeURIComponent(u), {headers: {authorization: req.headers.get("authorization") || ""}});
+        if (r.status === 200) rows.set(u, new Uint8Array(await r.arrayBuffer())); else if (r.status !== 204 && r.status !== 415 && r.status !== 404) whole = false;
+      } else { const px = await onePicture(env, u); if (px) rows.set(u, px); }
+    } catch (e) { if (e.status !== 415 && e.status !== 404) whole = false; }   // a picture that could not be fetched now may be there next time
+  };
+  for (let i = 0; i < urls.length; i += 6) await Promise.all(urls.slice(i, i + 6).map(one));
+  const entries = b.pics.filter(x => rows.has(x.url)), offs = new Map(); let size = 0;
+  for (const u of new Set(entries.map(e => e.url))) { offs.set(u, size); size += rows.get(u).length - 4; }
+  if (!entries.length) return json({error: whole ? "this post has no pictures" : "its pictures could not be fetched; try again"}, whole ? 404 : 503);
+  const base = 8 + 16 * entries.length, out = new Uint8Array(base + size), v = new DataView(out.buffer);
+  out[0] = 0x50; out[1] = 0x49; out[2] = 1; out[3] = 2; v.setUint16(4, entries.length, true);
+  entries.forEach((e, i) => { const r = rows.get(e.url), o = 8 + 16 * i; v.setUint32(o, e.at, true); v.setUint16(o + 4, r[0] | r[1] << 8, true); v.setUint16(o + 6, r[2] | r[3] << 8, true); v.setUint32(o + 8, base + offs.get(e.url), true); v.setUint32(o + 12, r.length - 4, true); });
+  for (const [u, o] of offs) out.set(rows.get(u).subarray(4), base + o);
+  if (whole) await store(env, key, out);   // a pack missing a picture that may yet come is made again next time
+  return bytesOut(out);
+}
+
+export async function articles(req, env, home, url, ctx) {
+  const p = url.pathname;
+  try {
+    const owner = await env.PERCH.get("shelf:owner");   // these routes fetch and store, so they are the shelf owner's
+    if (owner && owner !== home) return p === "/v1/articles" && req.method === "GET" ? json({items: []}) : json({error: "articles belong to the home that owns this shelf"}, 403);
+    if (p === "/v1/articles") return await sources(req, env, home, "", ctx);
+    if (p === "/v1/articles/search" || p === "/v1/articles/probe" || p === "/v1/articles/pic") {
+      if (req.method !== "GET") return json({error: "method"}, 405);
+      return p.endsWith("search") ? await search(url.searchParams.get("q"), ctx) : p.endsWith("probe") ? json(await probe(url.searchParams.get("url"))) : await pictureRoute(env, url, ctx);
+    }
+    let m = /^\/v1\/articles\/([0-9a-f]{10})$/.exec(p);
+    if (m) return await sources(req, env, home, m[1], ctx);
+    m = /^\/v1\/articles\/([0-9a-f]{10})\/(?:posts|post\/([0-9a-f]{1,12})\/(text|pics))$/.exec(p);
+    if (!m || (m[2] && !POST.test(m[2]))) return json({error: "not found"}, 404);
+    if (req.method !== "GET") return json({error: "method"}, 405);
+    const src = await sourceOf(env, home, m[1]); if (!src) return json({error: "not a source you follow"}, 404);
+    if (!m[2]) return src.kind === "substack" ? await substackPosts(src, m[1], ctx) : await feedPosts(env, home, src, m[1], ctx);
+    if (m[3] === "pics") return await pack(req, env, home, src, m[1], m[2], ctx);
+    return bytesOut(new TextEncoder().encode((await bundle(env, home, src, m[1], m[2])).text));
+  } catch (e) {
+    return new Response(JSON.stringify({error: e.message || "failed"}), {status: e.status || 502, headers: {"content-type": "application/json", "cache-control": "no-store", ...(e.retry ? {"retry-after": String(e.retry)} : {}), ...CORS}});
+  }
+}

@@ -11,6 +11,17 @@ id = "12093339313d48868fc2a4cfd9424db2"
 [images]
 binding = "IMAGES"
 
+# Each picture of an article is made by its own request to this Worker, so one request never does a whole post's work.
+[[services]]
+binding = "SELF"
+service = "perch-sync"
+
+# The hyphenation patterns the article converter reads (the portal's copy).
+[[rules]]
+type = "Text"
+globs = ["**/*.txt"]
+fallthrough = true
+
 # The portal page, served from the Worker's address. `./sync-portal.sh` copies it from the Perch OS repository.
 [assets]
 directory = "./portal"

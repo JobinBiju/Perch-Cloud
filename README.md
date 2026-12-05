@@ -192,6 +192,34 @@ Every answer has a `Content-Length`. An 800 × 1148 page is 459 KB at 4 bits and
 
 MangaDex asks every client for an honest `User-Agent`. It is `PerchSync/1`; set `MANGA_UA` under `[vars]` in `wrangler.toml` to add a contact address of your own.
 
+### Articles
+
+Publications a home follows, and their posts as text a Perch reads: Substack, or any RSS or Atom feed. A device cannot parse a web page and a browser may not ask Substack, so both go through here. These routes fetch from other sites and store what they make, so they belong to the home that owns the shelf; another key gets an empty list and `403` for the rest.
+
+| | |
+|---|---|
+| `GET /v1/articles` | the sources followed: `{"items":[{"id","kind","title","url","fav","t"}]}`, or `{"id","del":1,"t"}` for one unfollowed |
+| `PUT /v1/articles/<id>` | `{"kind","url","title","fav"}` follows a source; `{"fav":0\|1}` or `{"title"}` alone changes one. `DELETE` unfollows and clears its stored posts |
+| `GET /v1/articles/search?q=` | Substack publications: `{"items":[{"id","kind","title","url","by","about","logo"}]}`. An address typed as `q` is looked up and listed first |
+| `GET /v1/articles/probe?url=` | what is at an address, as one such item: a Substack publication, a feed, or the feed a page names. `404` when there is none |
+| `GET /v1/articles/<id>/posts` | newest first, up to 25: `{"items":[{"p","title","by","date","words","pics","gate"}]}` |
+| `GET /v1/articles/<id>/post/<p>/text` | the post as book text |
+| `GET /v1/articles/<id>/post/<p>/pics` | its pictures as one pack; `404` when it has none |
+
+`kind` is `substack` or `feed`. `id` is ten hex digits the service makes from the source's address, so take it from `search` or `probe`; a `PUT` whose id is not its address's is refused. Up to 64 sources. `t` only grows, as with manga, and a removal is remembered for 180 days.
+
+`p` names a post and is unique over every source, because a reading place is kept with the ordinary `PUT /v1/pos/art-<p>`: a Substack post is its number (`226821038`), a feed item is `f` and eleven hex digits. `date` is epoch seconds. `pics` is how many pictures the text refers to, at most 24, or `-1` when that is not known before the post is converted (a Substack post older than its publication's newest twenty, or one behind a paywall). `gate` 1 means only the public preview can be had: the text is that preview and closes with a line saying so.
+
+**Subscriber-only posts.** No login is stored here. Make an inbox that turns mail into a feed (for example at kill-the-newsletter.com, which gives an address and an Atom feed), subscribe to the publication with that address, and follow the feed.
+
+**The text** is the books' format: `\x02Title\nAuthor\n`, then chapters each opened by a line `\x01<title>`, one paragraph a line, `\x03` toggling italic and `\x04` bold, soft hyphens (U+00AD) at English break points, and only the characters the devices' fonts have. The author line is `<byline> · <publication>`. The first chapter is named after the post; an `h1`, `h2` or `h3` opens the next, and a smaller heading is a bold paragraph. Two marks are the articles' own, each the first byte of its paragraph: `\x05` a quoted paragraph, `\x06` a list item, whose words still open with `• ` or `1. `. A caption is italic and a rule is `* * *`. Buttons, subscribe boxes and embeds are left out.
+
+**The pictures** are the `PI` pack a book's pictures come in: `"PI"`, version 1, bits per pixel 2, count (16 bits), 0 (16 bits); then one 16-byte entry a picture in reading order: anchor (32 bits: the byte offset in the text of the paragraph it comes before, or of its chapter's end), width, height (16 bits each), offset and length of its pixels in the pack (32 bits each); all little-endian. Pixels: rows top to bottom, four a byte, the leftmost in the top two bits, 0 black to 3 white, each row PackBits-compressed on its own. A picture is scaled to fit 416 × 672 (never up) and dithered to four greys; one under 32 pixels is left out.
+
+Text and pictures come as `application/octet-stream` with a `Content-Length`. **A post is converted once and stored**, since places and anchors are byte offsets and must not move: a feed's items when the feed is first seen to hold them (a feed keeps only its newest; the newest 100 seen are kept here), a Substack post the first time its text or pictures are asked for. The first request for a post's pictures makes the pack and can take several seconds. Each picture is made by a request of its own to this Worker (the `SELF` service binding in `wrangler.toml`; rename it there if you rename the Worker), so no single request does a whole post's work, and each costs one Cloudflare Images conversion, from the same 5,000 a month as manga pages.
+
+Requests to other sites carry the `User-Agent` `PerchSync/1`.
+
 ### Devices
 
 | Request | Body | Answer |
@@ -215,7 +243,7 @@ MangaDex asks every client for an honest `User-Agent`. It is `PerchSync/1`; set 
 
 ## Storage
 
-Workers KV. Positions: one key per book per home, `<hash>:pos:<book>`, with the position in the key's metadata so that listing needs no further reads. Notes: `<hash>:notes:<book>`, a JSON array as the value, written only when a merge changes it. Shelf files: `<hash>:shelf:<file>`, the bytes as the value and `size`, `t`, `title`, `author` in the metadata. Device reports: `<hash>:dev:<id>`. The free tier allows 1 GB of storage, 1,000 writes and 1,000 list requests a day; a shelf check is one list request. KV is eventually consistent, which is acceptable for reading positions: two devices saving the same book within the same few seconds could briefly disagree.
+Workers KV. Positions: one key per book per home, `<hash>:pos:<book>`, with the position in the key's metadata so that listing needs no further reads. Notes: `<hash>:notes:<book>`, a JSON array as the value, written only when a merge changes it. Shelf files: `<hash>:shelf:<file>`, the bytes as the value and `size`, `t`, `title`, `author` in the metadata. Device reports: `<hash>:dev:<id>`. Articles: a source is `<hash>:art:<id>` with its facts in the metadata; a converted post `<hash>:artb:<id>:<p>` (JSON: the text and its picture places) and its pack `<hash>:artk:<id>:<p>`; a feed's list of posts `<hash>:artl:<id>`. A post costs one write when converted and one more for its pack. The free tier allows 1 GB of storage, 1,000 writes and 1,000 list requests a day; a shelf check is one list request. KV is eventually consistent, which is acceptable for reading positions: two devices saving the same book within the same few seconds could briefly disagree.
 
 ## Licence
 
