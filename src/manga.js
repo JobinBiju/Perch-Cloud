@@ -1,7 +1,7 @@
 // Manga, through MangaDex (https://api.mangadex.org): the series a home follows, and what the portal and the devices
 // need to find and read them. MangaDex answers only its own site's pages (no CORS), wants an honest User-Agent, and
 // its page images are progressive JPEGs a small device cannot decode, so all of it goes through here.
-//   GET /v1/manga                    the series followed: {items: [{id, title, t} | {id, del: 1, t}]}
+//   GET /v1/manga                    the series followed: {items: [{id, title, t, cv?} | {id, del: 1, t}]}, cv when an imported series' cover was last set
 //   PUT /v1/manga/<id>  {title}      follow; DELETE unfollows (a tombstone; the newer t wins, as with notes)
 //   GET /v1/manga/search?q=          {items: [{id, title, status, latest, cover}]}, for the portal
 //   GET /v1/manga/cover/<id>         the series' cover, for the device
@@ -70,7 +70,7 @@ async function refresh(env, ctx, home, items) {
     if (it.status === undefined) await job; else ctx.waitUntil(job);   // a series never asked about is filled in before the answer; a day-old one after it
   }
 }
-const shown = it => it.del ? it : {id: it.id, title: it.title, t: it.t, author: it.author || "", status: it.status || "", total: it.total || 0, ...(it.src ? {src: it.src} : {})};   // flat, and in this order: a device finds the keys by name
+const shown = it => it.del ? it : {id: it.id, title: it.title, t: it.t, author: it.author || "", status: it.status || "", total: it.total || 0, ...(it.src ? {src: it.src} : {}), ...(it.cv ? {cv: it.cv} : {})};   // cv: when the series' own cover last changed   // flat, and in this order: a device finds the keys by name
 
 async function follows(req, env, home, id, file, ctx) {
   const prefix = home + ":manga:", now = Math.floor(Date.now() / 1000);
@@ -95,7 +95,7 @@ async function follows(req, env, home, id, file, ctx) {
   if (file && cur && !cur.del && !cur.src) return json({error: "that id is a series followed on MangaDex"}, 409);
   if (cur && !cur.del && cur.title === title) return json({stored: true, ...shown({id, ...cur})});
   if ((!cur || cur.del) && (await list()).filter(k => k.metadata && !k.metadata.del).length >= MAX_FOLLOWS) return json({error: "too many series"}, 409);
-  let meta = src ? {title, t, src} : {title, t};
+  let meta = src ? {title, t, src, ...(cur && !cur.del && cur.cv ? {cv: cur.cv} : {})} : {title, t};
   if (!src) { if (cur && !cur.del && cur.status !== undefined) meta = {...meta, author: cur.author, status: cur.status, total: cur.total}; else try { meta = {...meta, ...await facts(id)}; } catch (e) {} }   // MangaDex not answering does not stop a follow: the list fills these in later
   await env.PERCH.put(prefix + id, "", {metadata: meta});
   return json({stored: true, ...shown({id, ...meta})});
@@ -189,15 +189,21 @@ async function importPage(req, env, home, series, c, i) {
   return json({stored: true, i, size: body.byteLength, done: now.done ? 1 : 0});
 }
 async function importCover(req, env, home, series) {
-  if (req.method === "DELETE") { await remove(env, home + ":mic:" + series); return json({removed: true}); }
-  if (req.method !== "PUT") return json({error: "method"}, 405);
+  if (req.method !== "PUT" && req.method !== "DELETE") return json({error: "method"}, 405);
   const s = await seriesOf(env, home, series);
+  if (req.method === "DELETE") { await remove(env, home + ":mic:" + series); if (s && !s.del && s.src === "file") await coverChanged(env, home, series, s); return json({removed: true}); }
   if (!s || s.del || s.src !== "file") return json({error: "no such imported series"}, 404);
   const body = await req.arrayBuffer();
   if (body.byteLength > MAX_PAGE) return json({error: "a cover is at most 2 MB"}, 413);
   if (body.byteLength < 4 || !isJpeg(body)) return json({error: "a cover is a JPEG"}, 400);
   await store(env, home + ":mic:" + series, body, {metadata: {size: body.byteLength}});
+  await coverChanged(env, home, series, s);
   return json({stored: true, size: body.byteLength});
+}
+// A device keeps the cover it fetched; the series' cv, in the list, tells it the cover is no longer the one it has.
+async function coverChanged(env, home, series, s) {
+  const now = Math.floor(Date.now() / 1000);
+  await store(env, home + ":manga:" + series, "", {metadata: {...s, cv: Math.max(now, (s.cv || 0) + 1)}});
 }
 const own = bytes => new Response(bytes, {headers: {"content-type": "image/jpeg", "content-length": String(bytes.byteLength), "cache-control": "private, max-age=86400", ...CORS}});
 // The whole chapters of an imported series, the LAST to be read first, as MangaDex's lists are (newest chapter on top).
