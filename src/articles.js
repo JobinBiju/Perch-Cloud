@@ -106,18 +106,19 @@ async function probe(raw) {
   if (f.substack) { const o = publicUrl(f.link); const s = o && await substackAt(o.origin); if (s) return s; }
   return {id: await idOf(at), kind: "feed", title: line(f.title, 120) || new URL(at).hostname, url: at, by: line(f.by, 80), about: line(f.about, 200), logo: /^https?:/.test(f.logo) ? f.logo.slice(0, 600) : ""};
 }
+const small = u => { u = String(u || ""); return !/^https:\/\//.test(u) || u.length > 400 ? "" : /^https:\/\/substackcdn\.com\//.test(u) ? u : "https://substackcdn.com/image/fetch/w_96,c_limit,f_auto,q_auto:good/" + encodeURIComponent(u); };   // a logo at the size a list shows it, from Substack's image service
 // Substack's own search for publications answers nothing, so this goes by its search for writers and lists what they publish
 async function search(q, ctx) {
   q = String(q || "").trim().slice(0, 100); if (!q) return json({items: []});
   const out = [], seen = new Set(), add = it => { if (it && it.title && !seen.has(it.id)) { seen.add(it.id); out.push(it); } };
-  return cached(ctx, "art/search/" + encodeURIComponent(q.toLowerCase()), 600, async () => {
+  return cached(ctx, "art/search2/" + encodeURIComponent(q.toLowerCase()), 600, async () => {
     if (/^\S+\.\S+$/.test(q)) try { add(await probe(q)); } catch (e) {}   // an address typed into the search
     try {
       const j = await getJson("https://substack.com/api/v1/profile/search?query=" + encodeURIComponent(q) + "&page=0");
       for (const r of j.results || []) for (const pub of [r.primary_publication, ...(r.publicationUsers || []).map(x => x.publication)]) {
         if (!pub || !pub.name || !(pub.custom_domain || pub.subdomain) || out.length >= 20) continue;
         const u = publicUrl("https://" + (pub.custom_domain || pub.subdomain + ".substack.com")); if (!u) continue;
-        add({id: await idOf(u.origin), kind: "substack", title: line(pub.name, 120), url: u.origin, by: line(pub.author_id === r.id || !pub.author_id ? r.name : "", 80), about: line(pub.hero_text || (pub.author_id === r.id ? r.bio : ""), 200), logo: String(pub.logo_url || "").slice(0, 600)});
+        add({id: await idOf(u.origin), kind: "substack", title: line(pub.name, 120), url: u.origin, by: line(pub.author_id === r.id || !pub.author_id ? r.name : "", 80), about: line(pub.hero_text || (pub.author_id === r.id ? r.bio : ""), 200), logo: small(pub.logo_url)});
       }
     } catch (e) { if (!out.length) throw e; }
     return json({items: out});

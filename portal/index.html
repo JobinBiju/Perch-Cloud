@@ -356,6 +356,13 @@
   .mg .end { justify-self: end; } .btn.fol { background: var(--off); border-color: transparent; color: var(--dim); }
   .mg .foot { font-size: 13px; color: var(--dim); padding: 24px 0 8px; }
   .mg .week { display: flex; gap: 32px; padding: 16px 0; border-bottom: 1px solid var(--line); font-size: 14px; } .mg .week b { display: block; font-size: 22px; font-weight: 700; line-height: 30px; }
+  /* articles: publications followed, and their posts */
+  .mg .afr { grid-template-columns: 28px minmax(0, 1.1fr) minmax(0, 1.2fr) 150px 104px; } .mg .apr { grid-template-columns: 28px minmax(0, 1fr) 180px 90px; }
+  .mc.sq { height: 28px; border-radius: 6px; } .mg .star { width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: 6px; background: none; color: #b5afa4; padding: 0; } .mg .star:hover { color: var(--text); } .mg .star.on { color: #c98a12; } .mg .star.on svg { fill: currentColor; }
+  .mg .atitle { display: block; min-width: 0; width: 100%; border: 0; background: none; padding: 0; text-align: left; font: inherit; color: inherit; } .mg .atitle .ti { display: flex; align-items: center; gap: 6px; } .mg .atitle .ti span { min-width: 0; } .mg .atitle svg { flex: none; color: var(--dim); transition: transform .15s; } .mg .atitle[aria-expanded="true"] svg { transform: rotate(90deg); }
+  .mg .arow { min-height: 52px; } .mg .arow .ti { font-size: 15px; line-height: 20px; } .mg .arow .au { font-style: normal; font-size: 13px; font-family: inherit; } .mg .arow .lk { display: grid; place-items: center; color: var(--dim); }
+  .mg .afeed { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px 0; border-bottom: 1px solid var(--line); } .mg .afeed input { flex: 1; min-width: 200px; height: 36px; border: 1px solid var(--edge); border-radius: 8px; padding: 0 12px; font: inherit; color: var(--text); background: var(--card); outline: 0; } .mg .afeed input:focus { border-color: var(--text); } .mg .afeed p { flex-basis: 100%; margin: 0; font-size: 13px; line-height: 19px; color: var(--dim); }
+  @media (prefers-reduced-motion: reduce) { .mg .atitle svg { transition: none; } }
   /* folders on the shelf: a group a folder, and a chip on each book that moves it */
   .fhead { display: flex; align-items: center; gap: 8px; width: 100%; height: 44px; padding: 0 4px; border: 0; border-bottom: 1px solid var(--line); background: none; font-size: 15px; font-weight: 600; text-align: left; }
   .fhead .n { font-weight: 400; font-size: 13px; color: var(--dim); }
@@ -366,7 +373,7 @@
   .fmenu .mh { padding: 8px 10px 10px; border-bottom: 1px solid var(--line); margin-bottom: 4px; font-size: 13px; font-weight: 600; }
   .fmenu button { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px; border: 0; border-radius: 6px; background: none; font-size: 14px; text-align: left; } .fmenu button:hover { background: var(--bg); } .fmenu .grow { flex: 1; }
   .fmenu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
-  @media (max-width: 760px) { .mg .row2, .mg .frow, .mg .lrow { grid-template-columns: 28px minmax(0, 1fr) auto; } .mg .hs { display: none; } .mg .hrow { display: none; } }
+  @media (max-width: 760px) { main.art { padding-left: 16px; padding-right: 16px; } main.art .sh .search { width: 110px; } .mg .row2, .mg .frow, .mg .lrow, .mg .afr, .mg .apr { grid-template-columns: 28px minmax(0, 1fr) auto; } .mg .hs { display: none; } .mg .hrow { display: none; } }
   .file .chn { width: 64px; height: 30px; border: 1px solid var(--edge); border-radius: 6px; padding: 0 8px; font: inherit; font-size: 13px; margin-right: 4px; }
   .field select { height: 40px; border: 1px solid var(--edge); border-radius: 8px; padding: 0 10px; font: inherit; background: var(--card); }
 </style>
@@ -408,6 +415,7 @@ const P = {   // Lucide paths
   cloud: '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>',
   cloudoff: '<path d="m2 2 20 20"/><path d="M5.782 5.782A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.307-.193"/><path d="M21.532 16.5A4.5 4.5 0 0 0 17.5 10h-1.79A7.008 7.008 0 0 0 10 5.07"/>',
   down: '<path d="m6 9 6 6 6-6"/>',
+  star: '<path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/>', lock: '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
   logout: '<path d="m16 17 5-5-5-5"/><path d="M21 12H9"/><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>',
   right: '<path d="m9 18 6-6-6-6"/>', folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
   timer: '<line x1="10" x2="14" y1="2" y2="2"/><line x1="12" x2="15" y1="14" y2="11"/><circle cx="12" cy="14" r="8"/>', lock: '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
@@ -753,10 +761,82 @@ function mangaView() {
   return header("manga") + `<main><section class="mg">${sec("Manga", "", search)}${results}</section>${following2}${logSec}</main>`;
 }
 
+// ---- articles, from the sync service: Substack publications and feeds followed, their newest posts, and how far each was read
+const A = {src: null, q: "", res: null, busy: false, posts: {}, pos: {}, err: "", at: 0, recent: {}, open: null, feed: false, adding: false};   // recent: as with manga
+async function loadArticles(force) {
+  if (!C.on || (!force && A.src && Date.now() - A.at < 60000)) return;
+  try {
+    const j = await mj("/v1/articles"), byId = {}; for (const it of j.items) byId[it.id] = it;
+    for (const [id, r] of Object.entries(A.recent)) {   // until the list shows this page's own change, the change stands
+      const cur = byId[id], caught = r.del ? !cur || cur.del : cur && !cur.del && (r.fav === undefined || (cur.fav || 0) === r.fav);
+      if (caught || Date.now() - r.at > 90000) delete A.recent[id]; else byId[id] = r.del ? {id, del: 1} : {...(cur && !cur.del ? cur : r.it), ...(r.fav === undefined ? {} : {fav: r.fav})};
+    }
+    A.src = Object.values(byId).filter(x => !x.del).sort((a, b) => (b.fav || 0) - (a.fav || 0) || a.title.localeCompare(b.title)); A.at = Date.now(); A.err = "";
+    try { A.pos = await mj("/v1/pos"); } catch (e) {}   // a post's reading place is kept as "art-<p>"
+    render();
+    for (const f of A.src) { try { A.posts[f.id] = (await mj("/v1/articles/" + f.id + "/posts")).items; } catch (e) { A.posts[f.id] = A.posts[f.id] || []; } if (location.hash === "#/articles") render(); }
+  } catch (e) { A.err = e.status === 403 ? "Articles belong to the home that owns this shelf." : "Could not reach the sync service"; render(); }
+}
+let aqT = 0;
+function articleSearch(q) {
+  A.q = q; clearTimeout(aqT); if (q.trim().length < 2) { A.res = null; return render(); }
+  aqT = setTimeout(async () => {
+    A.busy = true; render();
+    try { const j = await mj("/v1/articles/search?q=" + encodeURIComponent(q.trim())); if (A.q === q) A.res = j.items; }
+    catch (e) { if (A.q === q) A.res = []; toast(e.status === 403 ? "Articles belong to the home that owns this shelf" : "The search failed"); }
+    A.busy = false; render();
+  }, 400);
+}
+async function followSource(it) {
+  await cw("/v1/articles/" + it.id, {method: "PUT", headers: {"content-type": "application/json"}, body: JSON.stringify({kind: it.kind, url: it.url, title: it.title})});
+  A.recent[it.id] = {at: Date.now(), it: {id: it.id, kind: it.kind, title: it.title, url: it.url, fav: 0, t: Math.floor(Date.now() / 1000)}};
+}
+async function addFeed() {
+  const el = $("#afeed"), v = el ? el.value.trim() : ""; if (!v || A.adding) return;
+  A.adding = true; render();
+  try { const it = await mj("/v1/articles/probe?url=" + encodeURIComponent(v)); await followSource(it); A.feed = false; toast("Following " + it.title); }
+  catch (e) { toast(e.status === 404 ? "No feed was found at that address" : e.status === 400 ? "That is not a web address" : "Could not add it: " + e.message); }
+  A.adding = false; loadArticles(true); render();
+}
+const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch (e) { return ""; } };
+const readMins = w => w > 0 ? Math.max(1, Math.round(w / 230)) + " min read" : "";
+function articlesView() {
+  const sec = (label, meta, right = "") => `<div class="sh"><h2 class="st">${label}</h2>${meta ? `<span class="cnum2">${meta}</span>` : ""}<span class="grow"></span>${right}</div>`;
+  const search = `<label class="search">${ic("search", 15)}<input id="aq" type="search" placeholder="Search Substack" value="${esc(A.q)}" aria-label="Search Substack"></label><button class="tbtn" data-act="afeedopen" aria-expanded="${A.feed}">${ic("plus", 15)}Add a feed</button>`;
+  if (!C.on) return header("articles") + `<main><section class="mg">${sec("Articles")}<div class="empty">Articles are followed through your sync service. Open the Portal at its address to follow publications.</div></section></main>`;
+  const src = A.src || [], following = new Set(src.map(f => f.id));
+  const feed = !A.feed ? "" : `<div class="afeed"><input id="afeed" type="url" inputmode="url" placeholder="Address of a publication or of its feed" aria-label="Address of a publication or of its feed" ${A.adding ? "disabled" : ""}><button class="btn" data-act="afeedadd" ${A.adding ? "disabled" : ""}>${A.adding ? "Looking…" : "Add"}</button>
+    <p>Any Substack publication, or any RSS or Atom feed. For posts sent only to subscribers: subscribe with an inbox that turns its mail into a feed (kill-the-newsletter.com is one) and add that feed here. No password is kept.</p></div>`;
+  const results = A.res == null ? "" : `<div class="cap" style="padding:14px 0 10px;border-bottom:1px solid var(--line)">${A.busy ? "Searching…" : A.res.length + (A.res.length === 1 ? " publication" : " publications") + " on Substack"}</div>`
+    + (A.res.map(r => `<div class="row2"><span class="mc sq">${r.logo ? `<img alt="" loading="lazy" referrerpolicy="no-referrer" src="${esc(r.logo)}">` : ""}</span><div style="min-width:0"><div class="ti ell">${esc(r.title)}</div><div class="au ell">${esc([r.by, r.about].filter(Boolean).join(" · "))}</div></div>
+        <div class="lat hs ell">${esc(hostOf(r.url))}</div><div class="end">${following.has(r.id) ? `<button class="btn fol" disabled>${ic("check", 14)}Following</button>` : `<button class="btn" data-act="afollow" data-id="${esc(r.id)}" data-kind="${esc(r.kind)}" data-url="${esc(r.url)}" data-title="${esc(r.title)}">${ic("plus", 14)}Follow</button>`}</div></div>`).join("")
+    || (A.busy ? "" : `<div class="empty">No publication matches that search. Its address can be added with “Add a feed”.</div>`));
+  const place = p => A.pos["art-" + p.p], done = x => x && x.pct >= 99;
+  const frows = src.map(f => {
+    const posts = A.posts[f.id], last = posts && posts[0], open = A.open === f.id;
+    const read = (posts || []).map(p => ({p, x: place(p)})).filter(r => r.x), fin = read.filter(r => done(r.x)).length, lastRead = read.sort((a, b) => b.x.t - a.x.t)[0];
+    const one = !posts ? "…" : !read.length ? "Not started" : [read.length - fin ? (read.length - fin) + " started" : "", fin ? fin + " finished" : ""].filter(Boolean).join(" · ");
+    const rows = !open ? "" : !posts ? `<div class="row2 lrow apr arow"><span></span><div class="au">Loading…</div></div>` : !posts.length ? `<div class="row2 lrow apr arow"><span></span><div class="au">No posts could be read from this source.</div></div>` : posts.map(p => {
+      const x = place(p), sub = [p.by, readMins(p.words), p.gate ? "Preview only" : ""].filter(Boolean).join(" · ");
+      return `<div class="row2 lrow apr arow"><span class="lk">${p.gate ? ic("lock", 14) : ""}</span><div style="min-width:0"><div class="ti ell">${esc(p.title)}</div><div class="au ell">${esc(sub)}</div></div>
+        <div class="two hs">${x ? (done(x) ? "Finished" : x.pct + "% read") + `<span>${esc(ago(x.t))} on ${esc(devName(x.dev))}</span>` : ""}</div><div class="two end dim" style="text-align:right">${esc(new Date(p.date * 1000).toLocaleDateString([], new Date(p.date * 1000).getFullYear() === new Date().getFullYear() ? {day: "numeric", month: "short"} : {day: "numeric", month: "short", year: "numeric"}))}</div></div>`;
+    }).join("");
+    return `<div class="row2 frow afr"><button class="star${f.fav ? " on" : ""}" data-act="astar" data-id="${esc(f.id)}" data-fav="${f.fav ? 0 : 1}" aria-pressed="${!!f.fav}" aria-label="Favourite" title="${f.fav ? "A favourite" : "Make a favourite"}">${ic("star", 18)}</button>
+      <button class="atitle" data-act="aopen" data-id="${esc(f.id)}" aria-expanded="${open}"><div class="ti">${ic("right", 14)}<span class="ell">${esc(f.title)}</span></div><div class="au ell">${f.kind === "substack" ? "Substack" : "Feed"} · ${esc(hostOf(f.url))}</div></button>
+      <div class="two hs">${!posts ? "…" : last ? `<div class="ell">${esc(last.title)}</div><span>${esc(ago(last.date))}</span>` : "No posts"}</div><div class="two hs">${one}<span>${lastRead ? "Last read " + esc(ago(lastRead.x.t)) : ""}</span></div>
+      <div class="end"><button class="btn" data-act="aunfollow" data-id="${esc(f.id)}" data-title="${esc(f.title)}">Unfollow</button></div></div>${rows}`;
+  }).join("");
+  const checked = A.at ? "Checked " + ago(A.at / 1000) : "";
+  const list = `<section class="mg">${sec("Following", String(src.length), `<span class="s13 dim">${esc(checked)}</span><button class="tbtn" data-act="acheck">Check now</button>`)}
+    ${A.err ? `<div class="empty">${esc(A.err)}</div>` : !A.src ? `<div class="empty">Loading…</div>` : src.length ? `<div class="row2 frow afr hrow"><span></span><span>Publication</span><span class="hs">Latest</span><span class="hs">Reading</span><span></span></div>${frows}` : `<div class="empty">Nothing followed yet. Search Substack above, or add a feed by its address.</div>`}
+    <div class="foot">Followed publications appear in Articles on each Sticky, which keeps their posts to read offline. Starred ones come first. A post for paying subscribers has only its public preview.</div></section>`;
+  return header("articles") + `<main class="art"><section class="mg">${sec("Articles", "", search)}${feed}${results}</section>${list}</main>`;
+}
+
 // ---- views
 function header(tab) {
   const n = N.items ? allNotes().length : 0, cnt = n ? `<span class="cnt">${n}</span>` : "";
-  const mg = C.on ? `<a href="#/manga" class="${tab === "manga" ? "on" : ""}">Manga</a>` : "";   // manga lives on the sync service
+  const mg = C.on ? `<a href="#/manga" class="${tab === "manga" ? "on" : ""}">Manga</a><a href="#/articles" class="${tab === "articles" ? "on" : ""}">Articles</a>` : "";   // manga and articles live on the sync service
   const tabs = tab ? `<nav class="tabs"><a href="#/" class="${tab === "lib" ? "on" : ""}">Library</a>${mg}<a href="#/notes" class="${tab === "notes" ? "on" : ""}">Notes${cnt}</a></nav>` : "";
   const mtabs = tab ? `<nav class="mtabs"><a href="#/" class="${tab === "lib" ? "on" : ""}">Library</a>${mg}<a href="#/notes" class="${tab === "notes" ? "on" : ""}">Notes${cnt}</a></nav>` : "";
   const sync = (S.self.info || {}).sync, host = esc(S.self.host || location.host);
@@ -1063,10 +1143,10 @@ async function notePost(book, item) {   // one change, merged by the service lik
 const plain = it => { const o = {...it}; delete o.book; delete o.same; return o; };
 
 function render() {
-  const app = $("#app"), fid = document.activeElement && document.activeElement.id, q = ["q", "nq", "mq", "mtitle"].includes(fid) || /^chn\d+$/.test(fid || ""), pos = q ? document.activeElement.selectionStart : 0;
+  const app = $("#app"), fid = document.activeElement && document.activeElement.id, q = ["q", "nq", "mq", "mtitle", "aq", "afeed"].includes(fid) || /^chn\d+$/.test(fid || ""), pos = q ? document.activeElement.selectionStart : 0;
   const draft = $("#ntext") ? $("#ntext").value : null;
   const m = /^#\/book\/(.+)$/.exec(location.hash), nm = /^#\/notes(?:\/(.+))?$/.exec(location.hash);
-  app.innerHTML = S.pairFor ? (C.on ? keyView() : pairView()) : (m ? bookView(decodeURIComponent(m[1])) : nm ? notesView(nm[1] && decodeURIComponent(nm[1])) : location.hash === "#/manga" ? mangaView() : libraryView()) + (S.add ? addDialog() : "") + (S.imp ? importDialog() : "") + (S.sync ? syncDialog() : "");
+  app.innerHTML = S.pairFor ? (C.on ? keyView() : pairView()) : (m ? bookView(decodeURIComponent(m[1])) : nm ? notesView(nm[1] && decodeURIComponent(nm[1])) : location.hash === "#/manga" ? mangaView() : location.hash === "#/articles" ? articlesView() : libraryView()) + (S.add ? addDialog() : "") + (S.imp ? importDialog() : "") + (S.sync ? syncDialog() : "");
   if (q && $("#" + fid)) { $("#" + fid).focus(); $("#" + fid).setSelectionRange(pos, pos); }
   if ($("#ntext")) { if (draft !== null) $("#ntext").value = draft; else { const t = $("#ntext"); t.focus(); t.setSelectionRange(t.value.length, t.value.length); } }
   if (S.pairFor) { if (C.on) wireKey(); else wirePair(); } else { loadCovers(); loadMCovers(); }
@@ -1191,6 +1271,13 @@ document.addEventListener("click", async e => {
   else if (act === "mfollow") { try { await cw("/v1/manga/" + t.dataset.id, {method: "PUT", headers: {"content-type": "application/json"}, body: JSON.stringify({title: t.dataset.title})}); M.recent[t.dataset.id] = {at: Date.now(), title: t.dataset.title}; toast("Following. Each Sticky collects its newest chapter at its next check"); } catch (err) { toast("Could not follow it: " + err.message); } loadManga(true); }
   else if (act === "munfollow") { const file = !!t.dataset.file; if (!confirm((file ? "Remove \u201c" : "Unfollow \u201c") + t.dataset.title + "\u201d? Each Sticky removes its chapters at its next check.")) return; try { await cw("/v1/manga/" + (file ? "import/" : "") + t.dataset.id, {method: "DELETE"}); M.recent[t.dataset.id] = {at: Date.now(), del: true}; toast(file ? "Removed" : "Unfollowed"); } catch (err) { toast("Could not do that: " + err.message); } loadManga(true); }
   else if (act === "mimportopen") openImport();
+  else if (act === "acheck") { A.posts = {}; loadArticles(true); }
+  else if (act === "aopen") { A.open = A.open === t.dataset.id ? null : t.dataset.id; render(); }
+  else if (act === "afeedopen") { A.feed = !A.feed; render(); if (A.feed && $("#afeed")) $("#afeed").focus(); }
+  else if (act === "afeedadd") addFeed();
+  else if (act === "afollow") { try { await followSource(t.dataset); toast("Following. It appears in Articles on each Sticky"); } catch (err) { toast("Could not follow it: " + err.message); } loadArticles(true); }
+  else if (act === "astar") { const fav = +t.dataset.fav; try { await cw("/v1/articles/" + t.dataset.id, {method: "PUT", headers: {"content-type": "application/json"}, body: JSON.stringify({fav})}); A.recent[t.dataset.id] = {at: Date.now(), fav}; } catch (err) { toast("Could not do that: " + err.message); } loadArticles(true); }
+  else if (act === "aunfollow") { if (!confirm("Unfollow \u201c" + t.dataset.title + "\u201d? Each Sticky removes its posts at its next check.")) return; try { await cw("/v1/articles/" + t.dataset.id, {method: "DELETE"}); A.recent[t.dataset.id] = {at: Date.now(), del: true}; if (A.open === t.dataset.id) A.open = null; toast("Unfollowed"); } catch (err) { toast("Could not do that: " + err.message); } loadArticles(true); }
   else if (act === "mchoose") $("#mpick").click();
   else if (act === "mrmfile") { S.imp.items.splice(+t.dataset.k, 1); render(); }
   else if (act === "mimport") runImport();
@@ -1233,7 +1320,7 @@ document.addEventListener("change", e => {
   if (e.target.id === "mpick") { openImport([...e.target.files]); e.target.value = ""; }
   if (e.target.id === "msid" && S.imp) { S.imp.sid = e.target.value; render(); }
 });
-document.addEventListener("input", e => { if (e.target.id === "q") { S.query = e.target.value; render(); } else if (e.target.id === "nq") { N.q = e.target.value; render(); } else if (e.target.id === "mq") mangaSearch(e.target.value); else if (e.target.id === "mtitle" && S.imp) S.imp.title = e.target.value; else if (e.target.classList.contains("chn") && S.imp) S.imp.items[+e.target.dataset.k].n = e.target.value.trim(); });
+document.addEventListener("input", e => { if (e.target.id === "q") { S.query = e.target.value; render(); } else if (e.target.id === "nq") { N.q = e.target.value; render(); } else if (e.target.id === "mq") mangaSearch(e.target.value); else if (e.target.id === "aq") articleSearch(e.target.value); else if (e.target.id === "mtitle" && S.imp) S.imp.title = e.target.value; else if (e.target.classList.contains("chn") && S.imp) S.imp.items[+e.target.dataset.k].n = e.target.value.trim(); });
 let drag = 0;
 document.addEventListener("dragenter", e => { e.preventDefault(); if (++drag === 1) document.body.classList.add("dragging"); });
 document.addEventListener("dragleave", e => { e.preventDefault(); if (--drag <= 0) { drag = 0; document.body.classList.remove("dragging"); } });
@@ -1241,8 +1328,9 @@ document.addEventListener("dragover", e => e.preventDefault());
 document.addEventListener("drop", e => { e.preventDefault(); drag = 0; document.body.classList.remove("dragging"); if (S.pairFor || !e.dataTransfer.files.length) return;
   const fs = [...e.dataTransfer.files], cbz = fs.filter(f => /\.(cbz|zip)$/i.test(f.name));
   if (C.on && cbz.length && (location.hash === "#/manga" || cbz.length === fs.length)) { if (location.hash !== "#/manga") location.hash = "#/manga"; openImport(cbz); } else openAdd(e.dataTransfer.files); });
-window.addEventListener("hashchange", () => { S.allCh = false; S.detail = null; N.edit = null; S.fmenu = null; render(); loadNotes(false); if (location.hash === "#/manga") loadManga(false); const m = /^#\/book\/(.+)$/.exec(location.hash); if (m) loadDetail(decodeURIComponent(m[1])); window.scrollTo(0, 0); });
-boot().then(() => { const m = /^#\/book\/(.+)$/.exec(location.hash); if (m && !S.pairFor) loadDetail(decodeURIComponent(m[1])); loadNotes(true); if (location.hash === "#/manga") loadManga(true); });
+window.addEventListener("hashchange", () => { S.allCh = false; S.detail = null; N.edit = null; S.fmenu = null; render(); loadNotes(false); if (location.hash === "#/manga") loadManga(false); if (location.hash === "#/articles") loadArticles(false); const m = /^#\/book\/(.+)$/.exec(location.hash); if (m) loadDetail(decodeURIComponent(m[1])); window.scrollTo(0, 0); });
+boot().then(() => { const m = /^#\/book\/(.+)$/.exec(location.hash); if (m && !S.pairFor) loadDetail(decodeURIComponent(m[1])); loadNotes(true); if (location.hash === "#/manga") loadManga(true); if (location.hash === "#/articles") loadArticles(true); });
+document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.id === "afeed") { e.preventDefault(); addFeed(); } });
 setInterval(() => { if (!S.pairFor && !S.add && !S.imp && !S.sync && N.edit === null && document.visibilityState === "visible" && (!C.on || Date.now() - C.at > 600000)) { refresh(false); loadNotes(false); } }, 30000);
 </script>
 </body>
