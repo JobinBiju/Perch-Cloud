@@ -3,7 +3,7 @@
 //   GET /v1/articles                       the sources followed: {items: [{id, kind, title, url, fav, t} | {id, del: 1, t}]}
 //   PUT /v1/articles/<id>  {kind, url, title, fav}   follow, or change (just {fav} stars one); DELETE unfollows
 //   GET /v1/articles/search?q=             Substack publications: {items: [{id, kind, title, url, by, about, logo}]}
-//   GET /v1/articles/probe?url=            what is at an address: one such item, or 404
+//   GET /v1/articles/probe?url=            what is at an address: one such item, or 404; a writer's profile gives their publication
 //   GET /v1/articles/<id>/posts            newest first, up to 25: {items: [{p, title, by, date, words, pics, gate}]}; pics -1: not known
 //   GET /v1/articles/<id>/post/<p>/text    the post as Perch book text (see article.js)
 //   GET /v1/articles/<id>/post/<p>/pics    its pictures as a "PI" pack (see the README); 404 when it has none
@@ -92,8 +92,19 @@ async function substackAt(origin) {   // the publication at this origin, or null
   let url = origin; try { const l = publicUrl(f.link); if (l) url = l.origin; } catch (e) {}
   return {id: await idOf(url), kind: "substack", title: line(f.title, 120), url, by: line(f.by, 80), about: line(f.about, 200), logo: f.logo.slice(0, 600)};
 }
+// A writer's profile (substack.com/@name, or a bare @name) is not a publication: it stands for the one they write
+async function profileAt(handle) {
+  let j; try { j = await getJson("https://substack.com/api/v1/user/" + encodeURIComponent(handle) + "/public_profile"); } catch (e) { throw fail(404, "no writer of that name was found on Substack"); }
+  const pubs = [j.primaryPublication, ...(j.publicationUsers || []).map(x => x && x.publication)].filter(p => p && (p.custom_domain || p.subdomain));
+  for (const pub of pubs) { const u = publicUrl("https://" + (pub.custom_domain || pub.subdomain + ".substack.com")), s = u && await substackAt(u.origin); if (s) return s; }
+  throw fail(404, "that writer has no publication");
+}
 async function probe(raw) {
+  const name = /^@([A-Za-z0-9_-]{1,60})$/.exec(String(raw || "").trim());
+  if (name) return profileAt(name[1]);
   const u = publicUrl(raw); if (!u) throw fail(400, "that is not a web address");
+  const prof = /^(?:www\.)?substack\.com$/.test(u.hostname) && /^\/@([A-Za-z0-9_-]{1,60})(?:\/.*)?$/.exec(u.pathname);
+  if (prof) return profileAt(prof[1]);
   if (u.pathname === "/" || /\.substack\.com$/.test(u.hostname) && !/feed|rss|atom|xml/i.test(u.pathname)) { const s = await substackAt(u.origin); if (s) return s; }
   let r = await getText(u.href, "application/atom+xml, application/rss+xml, application/xml, text/xml, text/html;q=0.8"), f = parseFeed(r.text), at = u.href;
   if (!f) {   // a page: the feed it names
@@ -111,8 +122,8 @@ const small = u => { u = String(u || ""); return !/^https:\/\//.test(u) || u.len
 async function search(q, ctx) {
   q = String(q || "").trim().slice(0, 100); if (!q) return json({items: []});
   const out = [], seen = new Set(), add = it => { if (it && it.title && !seen.has(it.id)) { seen.add(it.id); out.push(it); } };
-  return cached(ctx, "art/search2/" + encodeURIComponent(q.toLowerCase()), 600, async () => {
-    if (/^\S+\.\S+$/.test(q)) try { add(await probe(q)); } catch (e) {}   // an address typed into the search
+  return cached(ctx, "art/search3/" + encodeURIComponent(q.toLowerCase()), 600, async () => {
+    if (/^\S+\.\S+$|^@\S+$/.test(q)) try { add(await probe(q)); } catch (e) {}   // an address or a writer's @name typed into the search
     try {
       const j = await getJson("https://substack.com/api/v1/profile/search?query=" + encodeURIComponent(q) + "&page=0", 24 << 20);   // its answer carries every writer's whole profile, and runs to megabytes
       for (const r of j.results || []) for (const pub of [r.primary_publication, ...(r.publicationUsers || []).map(x => x.publication)]) {

@@ -201,7 +201,7 @@ Publications a home follows, and their posts as text a Perch reads: Substack, or
 | `GET /v1/articles` | the sources followed: `{"items":[{"id","kind","title","url","fav","t"}]}`, or `{"id","del":1,"t"}` for one unfollowed |
 | `PUT /v1/articles/<id>` | `{"kind","url","title","fav"}` follows a source; `{"fav":0\|1}` or `{"title"}` alone changes one. `DELETE` unfollows and clears its stored posts |
 | `GET /v1/articles/search?q=` | Substack publications: `{"items":[{"id","kind","title","url","by","about","logo"}]}`. An address typed as `q` is looked up and listed first |
-| `GET /v1/articles/probe?url=` | what is at an address, as one such item: a Substack publication, a feed, or the feed a page names. `404` when there is none |
+| `GET /v1/articles/probe?url=` | what is at an address, as one such item: a Substack publication, a feed, or the feed a page names. A Substack writer's profile (`substack.com/@name`, or `@name` alone) gives the publication they write. `404` when there is none |
 | `GET /v1/articles/<id>/posts` | newest first, up to 25: `{"items":[{"p","title","by","date","words","pics","gate"}]}` |
 | `GET /v1/articles/<id>/post/<p>/text` | the post as book text |
 | `GET /v1/articles/<id>/post/<p>/pics` | its pictures as one pack; `404` when it has none |
