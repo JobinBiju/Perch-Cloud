@@ -7,6 +7,7 @@
 //   GET /v1/articles/<id>/posts            newest first, up to 25: {items: [{p, title, by, date, words, pics, gate, sub?}]}; pics -1: not known; sub: the subtitle, when there is one
 //   GET /v1/articles/<id>/post/<p>/text    the post as Perch book text (see article.js)
 //   GET /v1/articles/<id>/post/<p>/pics    its pictures as a "PI" pack (see the README); 404 when it has none
+//   GET /v1/articles/<id>/post/<p>/avatar  its writer's picture, 48 x 48 grey ("PG", 8 bits); 404 when there is none
 // kind is "substack" or "feed". id is ten hex digits made here from the source's address, so search and probe give
 // it and nobody else works it out. p is unique over all sources, since a device keeps a post as art-<p>.txt and its place and notes go under that name: a
 // Substack post is its number, a feed item "f" and eleven hex digits. gate 1: only the public preview can be had.
@@ -221,18 +222,45 @@ async function feedPosts(env, home, src, id, ctx) {
   return json({items: all.slice(0, POSTS)});
 }
 // a post's stored text and picture places; a Substack post is fetched and converted the first time
-async function bundle(env, home, src, id, p) {
-  const key = home + ":artb:" + id + ":" + p, cur = await env.PERCH.get(key);
-  if (cur) return JSON.parse(cur);
+// one Substack post of this source, as Substack gives it
+async function substackPost(src, p) {
   if (src.kind !== "substack" || !/^\d+$/.test(p)) throw fail(404, "no such post");
   let j; try { j = await getJson(src.url + "/api/v1/posts/by-id/" + p); } catch (e) { if (e.status === 502 && / 400$/.test(e.message)) throw fail(404, "no such post"); throw e; }
   const post = j.post || j;   // Substack answers for any publication's post by its number: only this source's own is given
   const pub = j.publication || {}, host = new URL(src.url).hostname, hosts = [pub.custom_domain, pub.subdomain && pub.subdomain + ".substack.com", (() => { try { return new URL(post.canonical_url).hostname; } catch (e) { return ""; } })()].filter(Boolean).map(h => String(h).toLowerCase());
   if (!post || !post.title || String(post.id) !== p || !hosts.includes(host)) throw fail(404, "no such post");
+  return post;
+}
+const faceOf = post => { const u = String((post.publishedBylines || [])[0]?.photo_url || ""); return /^https:\/\//.test(u) && u.length < 600 ? u : ""; };   // the first writer's own picture
+async function bundle(env, home, src, id, p) {
+  const key = home + ":artb:" + id + ":" + p, cur = await env.PERCH.get(key);
+  if (cur) return JSON.parse(cur);
+  const post = await substackPost(src, p);
   const r = made(src, {html: post.body_html || "", title: post.title, subtitle: post.subtitle, by: names(post), gate: post.audience !== "everyone", base: src.url, lang: post.language});
-  const b = {v: VERSION, text: r.text, pics: r.pics};
+  const b = {v: VERSION, text: r.text, pics: r.pics, av: faceOf(post)};
   await store(env, key, JSON.stringify(b));
   return b;
+}
+// GET .../post/<p>/avatar: the writer's picture for a post's first page, as a "PG" picture (the manga pages' format):
+// "PG", 8 bits a pixel, flags 0, width and height 48 (16 bits each, little-endian), then 2,304 grey bytes, rows top to
+// bottom, 0 black. Cropped square about its middle. It is made once a writer and kept at the edge, so it costs no
+// storage write; 404 when the post has no writer's picture (a feed's item, or a writer without one).
+const FACE = 48;
+async function avatar(env, home, src, id, p, ctx) {
+  let u = "";
+  if (src.kind === "substack") { const cur = await env.PERCH.get(home + ":artb:" + id + ":" + p), b = cur && JSON.parse(cur); u = b && b.av !== undefined ? b.av : faceOf(await substackPost(src, p)); }   // a post converted before pictures of writers were kept is asked about again
+  if (!u || !publicUrl(u)) return json({error: "this post has no writer's picture"}, 404);
+  const k = new Request("https://perch.cache/art/face1/" + await hex(u, 40)), hit = await caches.default.match(k).catch(() => null);
+  if (hit) return hit;
+  const from = /^https:\/\/substackcdn\.com\//.test(u) ? u : "https://substackcdn.com/image/fetch/w_96,h_96,c_fill,f_jpg,q_auto:good/" + encodeURIComponent(u);   // Substack's image service crops it square first
+  let got; try { got = await get(from, "image/jpeg, image/png, image/webp, */*;q=0.5", MAX_PICTURE); } catch (e) { if (e.status === 429) throw e; return json({error: "this post has no writer's picture"}, 404); }
+  let raw; try { raw = new Uint8Array(await (await env.IMAGES.input(new Blob([got.bytes]).stream()).transform({width: FACE, height: FACE, fit: "cover", saturation: 0, background: "#ffffff"}).output({format: "rgb"})).response().arrayBuffer()); } catch (e) { return json({error: "this post has no writer's picture"}, 404); }
+  if (raw.length !== FACE * FACE * 3) return json({error: "this post has no writer's picture"}, 404);   // a picture too small to fill the square
+  const out = new Uint8Array(8 + FACE * FACE); out.set([0x50, 0x47, 8, 0, FACE, 0, FACE, 0]);
+  for (let i = 0, q = 0; i < FACE * FACE; i++, q += 3) out[8 + i] = raw[q];
+  const res = new Response(out, {headers: {"content-type": "application/octet-stream", "content-length": String(out.byteLength), "cache-control": "public, max-age=2592000, immutable", ...CORS}});
+  ctx.waitUntil(caches.default.put(k, res.clone()).catch(() => {}));
+  return res;
 }
 
 // ---- pictures: the "PI" pack a book's pictures come in (the layout is in the README). Each picture is scaled to
@@ -321,11 +349,12 @@ export async function articles(req, env, home, url, ctx) {
     }
     let m = /^\/v1\/articles\/([0-9a-f]{10})$/.exec(p);
     if (m) return await sources(req, env, home, m[1], ctx);
-    m = /^\/v1\/articles\/([0-9a-f]{10})\/(?:posts|post\/([0-9a-f]{1,12})\/(text|pics))$/.exec(p);
+    m = /^\/v1\/articles\/([0-9a-f]{10})\/(?:posts|post\/([0-9a-f]{1,12})\/(text|pics|avatar))$/.exec(p);
     if (!m || (m[2] && !POST.test(m[2]))) return json({error: "not found"}, 404);
     if (req.method !== "GET") return json({error: "method"}, 405);
     const src = await sourceOf(env, home, m[1]); if (!src) return json({error: "not a source you follow"}, 404);
     if (!m[2]) return src.kind === "substack" ? await substackPosts(src, m[1], ctx) : await feedPosts(env, home, src, m[1], ctx);
+    if (m[3] === "avatar") return await avatar(env, home, src, m[1], m[2], ctx);
     if (m[3] === "pics") return await pack(req.headers.get("authorization") || "Bearer " + (url.searchParams.get("k") || ""), env, home, src, m[1], m[2], ctx);   // each picture's own request carries the key this one came with
     return bytesOut(new TextEncoder().encode((await bundle(env, home, src, m[1], m[2])).text));
   } catch (e) {
