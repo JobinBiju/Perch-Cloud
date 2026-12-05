@@ -3,7 +3,7 @@
 //   GET /v1/articles                       the sources followed: {items: [{id, kind, title, url, fav, t} | {id, del: 1, t}]}
 //   PUT /v1/articles/<id>  {kind, url, title, fav}   follow, or change (just {fav} stars one); DELETE unfollows
 //   GET /v1/articles/search?q=             Substack publications: {items: [{id, kind, title, url, by, about, logo}]}
-//   GET /v1/articles/probe?url=            what is at an address: one such item, or 404; a writer's profile gives their publication
+//   GET /v1/articles/probe?url=            what is at an address: one such item, or 404; a writer's profile gives their publication, a post's link the one it is in
 //   GET /v1/articles/<id>/posts            newest first, up to 25: {items: [{p, title, by, date, words, pics, gate, sub?}]}; pics -1: not known; sub: the subtitle, when there is one
 //   GET /v1/articles/<id>/post/<p>/text    the post as Perch book text (see article.js)
 //   GET /v1/articles/<id>/post/<p>/pics    its pictures as a "PI" pack (see the README); 404 when it has none
@@ -112,7 +112,17 @@ async function probe(raw) {
   const name = /^@([A-Za-z0-9_-]{1,60})$/.exec(String(raw || "").trim());
   if (name) return profileAt(name[1]);
   const u = publicUrl(raw); if (!u) throw fail(400, "that is not a web address");
-  const prof = /^(?:www\.)?substack\.com$/.test(u.hostname) && /^\/@([A-Za-z0-9_-]{1,60})(?:\/.*)?$/.exec(u.pathname);
+  // a link to one post on substack.com itself stands for the publication the post is in, which need not be its writer's own
+  const main = /^(?:www\.)?substack\.com$/.test(u.hostname), one = main && /^\/(?:@[A-Za-z0-9_-]{1,60}|home\/post|inbox\/post)\/p-(\d{1,12})(?:\/|$)/.exec(u.pathname);
+  if (one) {
+    let j; try { j = await getJson("https://substack.com/api/v1/posts/by-id/" + one[1]); } catch (e) { throw fail(404, "that post was not found on Substack"); }
+    const pub = j.publication || {}, o = (pub.custom_domain || pub.subdomain) && publicUrl("https://" + (pub.custom_domain || pub.subdomain + ".substack.com")), s = o && await substackAt(o.origin);
+    if (s) return s;
+    throw fail(404, "that post's publication could not be found");
+  }
+  const share = u.hostname === "open.substack.com" && /^\/pub\/([a-z0-9-]{1,60})(?:\/|$)/i.exec(u.pathname);   // the address Substack's Share button gives
+  if (share) { const s = await substackAt("https://" + share[1].toLowerCase() + ".substack.com"); if (s) return s; throw fail(404, "no publication was found at that address"); }
+  const prof = main && /^\/@([A-Za-z0-9_-]{1,60})(?:\/.*)?$/.exec(u.pathname);
   if (prof) return profileAt(prof[1]);
   if (u.pathname === "/" || /\.substack\.com$/.test(u.hostname) && !/feed|rss|atom|xml/i.test(u.pathname)) { const s = await substackAt(u.origin); if (s) return s; }
   let r = await getText(u.href, "application/atom+xml, application/rss+xml, application/xml, text/xml, text/html;q=0.8"), f = parseFeed(r.text), at = u.href;
