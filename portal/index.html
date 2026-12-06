@@ -764,7 +764,7 @@ function mangaView() {
 }
 
 // ---- articles, from the sync service: Substack publications and feeds followed, their newest posts, and how far each was read
-const A = {src: null, q: "", res: null, busy: false, posts: {}, pos: {}, err: "", at: 0, recent: {}, open: null, feed: false, adding: false};   // recent: as with manga
+const A = {src: null, q: "", res: null, busy: false, posts: {}, pos: {}, err: "", at: 0, recent: {}, open: null, feed: false, adding: false, gone: {}};   // recent: as with manga; gone: posts just removed from a feed, which a list read in the next minute may still name
 async function loadArticles(force) {
   if (!C.on || (!force && A.src && Date.now() - A.at < 60000)) return;
   try {
@@ -777,7 +777,7 @@ async function loadArticles(force) {
     A.src = Object.values(byId).filter(x => !x.del).sort((a, b) => (b.fav || 0) - (a.fav || 0) || a.title.localeCompare(b.title)); A.at = Date.now(); A.err = "";
     try { A.pos = await mj("/v1/pos"); } catch (e) {}   // a post's reading place is kept as "art-<p>.txt", the file a Sticky keeps it in
     render();
-    for (const f of A.src) { try { A.posts[f.id] = (await mj("/v1/articles/" + f.id + "/posts")).items; } catch (e) { A.posts[f.id] = A.posts[f.id] || []; } if (location.hash === "#/articles" || (location.hash.startsWith("#/notes") && N.edit === null)) render(); }
+    for (const f of A.src) { try { A.posts[f.id] = (await mj("/v1/articles/" + f.id + "/posts")).items.filter(p => !(Date.now() - A.gone[p.p] < 90000)); } catch (e) { A.posts[f.id] = A.posts[f.id] || []; } if (location.hash === "#/articles" || (location.hash.startsWith("#/notes") && N.edit === null)) render(); }
   } catch (e) { A.err = e.status === 403 ? "Articles belong to the home that owns this shelf." : "Could not reach the sync service"; render(); }
 }
 let aqT = 0;
@@ -1283,7 +1283,7 @@ document.addEventListener("click", async e => {
   else if (act === "astar") { const fav = +t.dataset.fav; try { await cw("/v1/articles/" + t.dataset.id, {method: "PUT", headers: {"content-type": "application/json"}, body: JSON.stringify({fav})}); A.recent[t.dataset.id] = {...(A.recent[t.dataset.id] || {}), at: Date.now(), fav}; } catch (err) { toast("Could not do that: " + err.message); } loadArticles(true); }
   else if (act === "apdel") {
     if (!confirm("Remove \u201c" + t.dataset.title + "\u201d from this feed? It will not be listed again, here or on a Sticky.")) return;
-    try { await cw("/v1/articles/" + t.dataset.id + "/post/" + t.dataset.p, {method: "DELETE"}); A.posts[t.dataset.id] = (A.posts[t.dataset.id] || []).filter(p => p.p !== t.dataset.p); toast("Removed"); } catch (err) { toast("Could not do that: " + err.message); }
+    try { await cw("/v1/articles/" + t.dataset.id + "/post/" + t.dataset.p, {method: "DELETE"}); A.gone[t.dataset.p] = Date.now(); A.posts[t.dataset.id] = (A.posts[t.dataset.id] || []).filter(p => p.p !== t.dataset.p); toast("Removed"); } catch (err) { toast("Could not do that: " + err.message); }
     render();
   }
   else if (act === "aunfollow") { if (!confirm("Unfollow \u201c" + t.dataset.title + "\u201d? Each Sticky removes its posts at its next check.")) return; try { await cw("/v1/articles/" + t.dataset.id, {method: "DELETE"}); A.recent[t.dataset.id] = {at: Date.now(), del: true}; if (A.open === t.dataset.id) A.open = null; toast("Unfollowed"); } catch (err) { toast("Could not do that: " + err.message); } loadArticles(true); }
