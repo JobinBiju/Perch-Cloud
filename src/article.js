@@ -113,6 +113,7 @@ export function convert(html, o) {
   for (const b of blocks(html, o.base)) {
     if (b.img) { if (npics < MAX_PICS && !seen.has(b.img)) { seen.add(b.img); npics++; chapters[chapters.length - 1][1].push({img: b.img}); } continue; }
     const p = para(b); if (!p) continue;
+    if (o.stop || o.drop) { const flat = p.replace(/[\x03-\x06\u00AD]/g, "").trim(); if (o.stop && o.stop(flat)) break; if (o.drop && o.drop(flat)) continue; }   // an email's own buttons: one line left out, or where the post ends
     if (b.k === "h") { chapters.push([p.slice(0, 120), []]); continue; }
     words += p.replace(/[\x03-\x06\u00AD]/g, "").split(" ").length;
     chapters[chapters.length - 1][1].push(p);

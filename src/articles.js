@@ -195,7 +195,7 @@ async function sources(req, env, home, id, ctx) {
 
 // ---- posts
 const PREVIEW = "Only the preview of this post is public. The rest is for the publication's subscribers.";
-const made = (src, o) => convert(o.html, {title: o.title, subtitle: o.subtitle, author: [line(o.by, 80), src.title].filter(Boolean).join(" · "), note: o.gate ? PREVIEW : "", base: o.base, clean: BC.clean, hyphenate: o.lang && !o.lang.startsWith("en") ? null : hyphenate});
+const made = (src, o) => convert(o.html, {title: o.title, subtitle: o.subtitle, author: [line(o.by, 80), src.title].filter(Boolean).join(" · "), note: o.gate ? PREVIEW : "", base: o.base, stop: o.stop, drop: o.drop, clean: BC.clean, hyphenate: o.lang && !o.lang.startsWith("en") ? null : hyphenate});
 const short = (v, title) => line(v, 400).length <= 200 ? subOf(v, title) : "";   // a feed's summary is a subtitle only when it is short: a long one is the article over again
 const countPics = html => Math.min(MAX_PICS, (String(html || "").match(/<img\b/gi) || []).length);
 const names = p => (p.publishedBylines || []).map(b => b && b.name).filter(Boolean).join(", ");
@@ -229,10 +229,13 @@ function mailPost(html) {
   const head = html.slice(m.index, end), who = /<a\b[^>]*\bhref\s*=\s*"https:\/\/substack\.com\/@[^"]*"[^>]*>([\s\S]*?)<\/a>/i.exec(head) || /<a\b[^>]*text-transform:\s*uppercase[^>]*>([\s\S]*?)<\/a>/i.exec(head);
   return {title: plain(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i.exec(head)?.[1]), sub: plain(/<h3\b[^>]*>([\s\S]*?)<\/h3>/i.exec(head)?.[1]), by: who ? plain(who[1]) : "", body: html.slice(end)};
 }
+// the buttons a Substack email puts round the post: "Read in app" above it, and below it a row that opens with Like,
+// after which nothing is the post's (the row's own "Share" and "Upgrade to paid" come just before, and go with it)
+const mailStop = t => /^(?:Like|Comment|Restack)(?:\s+(?:Like|Comment|Restack|Share))*$/.test(t), mailDrop = t => /^(?:read in app|share|upgrade to paid|subscribe)$/i.test(t);
 const feedItem = (src, f, it) => {
   const addr = ADDRESS.test(String(it.by || "").trim().replace(/^.*<([^<>]+)>$/, "$1")), whole = mailBody(it.html), mail = mailPost(whole), fwd = GMAIL.test(whole); GMAIL.lastIndex = 0;
   const by = line(mail && mail.by ? mail.by : addr ? "" : it.by, 80), title = (mail && mail.title) || unescape(it.title).replace(fwd ? /^\s*(?:fwd?|fw)\s*:\s*/i : /^$/, "") || "Untitled";
-  const r = made(src, {html: mail ? mail.body : whole.replace(GMAIL, ""), title, subtitle: mail ? mail.sub : "", by: by === src.title ? "" : by, base: publicUrl(it.link) ? it.link : src.url, lang: f.lang});
+  const r = made(src, {html: mail ? mail.body : whole.replace(GMAIL, ""), title, subtitle: mail ? mail.sub : "", stop: mail ? mailStop : null, drop: mail ? mailDrop : null, by: by === src.title ? "" : by, base: publicUrl(it.link) ? it.link : src.url, lang: f.lang});
   const sub = short(it.sum, title) || (mail ? subOf(mail.sub, title) : "");
   return {r, facts: {title: line(title, 160) || "Untitled", by: by || (addr ? src.title : ""), date: it.date || Math.floor(Date.now() / 1000), words: r.words, pics: r.pics.length, gate: 0, ...(sub ? {sub} : {})}};
 };
