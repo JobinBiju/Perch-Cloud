@@ -213,14 +213,28 @@ async function substackPosts(src, id, ctx) {
 // A few a request, the newest first, so that no request does a whole feed's work and each one's writes are saved with
 // the list that names them; a new feed fills in over its first few listings.
 // What an email-to-feed service (Kill the Newsletter) adds: its own closing line, and for a writer only the address the
-// email came from. An address is never shown as a writer: the email's own byline is, or else nobody (the source is named).
+// email came from. An address is never shown as a writer: the email's own byline is, or else the source is named.
 const ADDRESS = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 const mailBody = html => String(html || "").replace(/(?:<hr\b[^>]*>\s*)?<p>\s*<small>\s*<a\b[^>]*kill-the-newsletter\.com[^>]*>[^<]{0,80}<\/a>\s*<\/small>\s*<\/p>\s*(?:<\/body>\s*)?(?:<\/html>\s*)?$/i, "");
-function writerOf(html) { return ""; }
+const GMAIL = /<div\b[^>]*\bclass\s*=\s*"[^"]*\bgmail_attr\b[^"]*"[^>]*>[\s\S]*?<\/div>/gi;   // "Forwarded message", with who it was sent to
+const plain = h => line(String(h || "").replace(/<[^>]+>/g, " "), 200);
+// A Substack issue as its email: the "Post header" region holds the title, the subtitle and the writer (a link to their
+// profile; in a cross-post the one who passed it on is named before the region, so only the region is read). What
+// comes before the region's end is the email's furniture and the title over again, so the post is what follows it.
+function mailPost(html) {
+  const m = /<div\b[^>]*\baria-label\s*=\s*"Post header"[^>]*>/i.exec(html); if (!m) return null;
+  const re = /<(\/?)div\b[^>]*>/gi; re.lastIndex = m.index; let n = 0, end = -1, t;
+  while ((t = re.exec(html))) { n += t[1] ? -1 : 1; if (!n) { end = re.lastIndex; break; } }
+  if (end < 0) return null;
+  const head = html.slice(m.index, end), who = /<a\b[^>]*\bhref\s*=\s*"https:\/\/substack\.com\/@[^"]*"[^>]*>([\s\S]*?)<\/a>/i.exec(head) || /<a\b[^>]*text-transform:\s*uppercase[^>]*>([\s\S]*?)<\/a>/i.exec(head);
+  return {title: plain(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i.exec(head)?.[1]), sub: plain(/<h3\b[^>]*>([\s\S]*?)<\/h3>/i.exec(head)?.[1]), by: who ? plain(who[1]) : "", body: html.slice(end)};
+}
 const feedItem = (src, f, it) => {
-  const addr = ADDRESS.test(String(it.by || "").trim().replace(/^.*<([^<>]+)>$/, "$1")), html = mailBody(it.html), by = line(addr ? writerOf(html) : it.by, 80);
-  const r = made(src, {html, title: unescape(it.title) || "Untitled", by: by === src.title ? "" : by, base: publicUrl(it.link) ? it.link : src.url, lang: f.lang});
-  return {r, facts: {title: line(it.title, 160) || "Untitled", by: by || (addr ? src.title : ""), date: it.date || Math.floor(Date.now() / 1000), words: r.words, pics: r.pics.length, gate: 0, ...(short(it.sum, it.title) ? {sub: short(it.sum, it.title)} : {})}};
+  const addr = ADDRESS.test(String(it.by || "").trim().replace(/^.*<([^<>]+)>$/, "$1")), whole = mailBody(it.html), mail = mailPost(whole), fwd = GMAIL.test(whole); GMAIL.lastIndex = 0;
+  const by = line(mail && mail.by ? mail.by : addr ? "" : it.by, 80), title = (mail && mail.title) || unescape(it.title).replace(fwd ? /^\s*(?:fwd?|fw)\s*:\s*/i : /^$/, "") || "Untitled";
+  const r = made(src, {html: mail ? mail.body : whole.replace(GMAIL, ""), title, subtitle: mail ? mail.sub : "", by: by === src.title ? "" : by, base: publicUrl(it.link) ? it.link : src.url, lang: f.lang});
+  const sub = short(it.sum, title) || (mail ? subOf(mail.sub, title) : "");
+  return {r, facts: {title: line(title, 160) || "Untitled", by: by || (addr ? src.title : ""), date: it.date || Math.floor(Date.now() / 1000), words: r.words, pics: r.pics.length, gate: 0, ...(sub ? {sub} : {})}};
 };
 async function feedPosts(env, home, src, id, ctx) {
   const key = home + ":artl:" + id, old = JSON.parse((await env.PERCH.get(key)) || "[]"), have = new Map(old.map(o => [o.p, o]));
