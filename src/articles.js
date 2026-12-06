@@ -5,6 +5,7 @@
 //   GET /v1/articles/search?q=             Substack publications: {items: [{id, kind, title, url, by, about, logo}]}
 //   GET /v1/articles/probe?url=            what is at an address: one such item, or 404; a writer's profile gives their publication, a post's link the one it is in
 //   GET /v1/articles/<id>/posts            newest first, up to 25: {items: [{p, title, by, date, words, pics, gate, sub?}]}; pics -1: not known; sub: the subtitle, when there is one
+//                                          v, when present: the times a feed's post was made again with changed bytes, so a device fetches it again
 //   GET /v1/articles/<id>/post/<p>/text    the post as Perch book text (see article.js)
 //   GET /v1/articles/<id>/post/<p>/pics    its pictures as a "PI" pack (see the README); 404 when it has none
 //   GET /v1/articles/<id>/post/<p>/avatar  its writer's picture, 48 x 48 grey ("PG", 8 bits); 404 when there is none
@@ -23,7 +24,7 @@ const CORS = {"access-control-allow-origin": "*", "access-control-allow-methods"
 const json = (body, status = 200, cache = "no-store") => new Response(JSON.stringify(body), {status, headers: {"content-type": "application/json", "cache-control": cache, ...CORS}});
 const bytesOut = (b, cache = "no-store") => new Response(b, {headers: {"content-type": "application/octet-stream", "content-length": String(b.byteLength), "cache-control": cache, ...CORS}});
 const fail = (status, message, retry) => { const e = new Error(message); e.status = status; if (retry) e.retry = retry; return e; };
-const MAX_SOURCES = 64, TOMB_DAYS = 180, POSTS = 25, FEED_KEEP = 100, FEED_GONE = 200, MAX_FEED = 4 << 20, FEED_STEP = 6, MAX_PICTURE = 12 << 20, VERSION = 1;
+const MAX_SOURCES = 64, TOMB_DAYS = 180, POSTS = 25, FEED_KEEP = 100, FEED_GONE = 200, FEEDV = 2, MAX_FEED = 4 << 20, FEED_STEP = 6, MAX_PICTURE = 12 << 20, VERSION = 1;
 const ID = /^[0-9a-f]{10}$/, POST = /^(?:\d{1,12}|f[0-9a-f]{11})$/;
 const PIC_W = 416, PIC_H = 672, PIC_MIN = 32;
 
@@ -211,26 +212,49 @@ async function substackPosts(src, id, ctx) {
 // A feed's items are converted as they are first seen, and the list is what has been seen: the newest 100.
 // A few a request, the newest first, so that no request does a whole feed's work and each one's writes are saved with
 // the list that names them; a new feed fills in over its first few listings.
+// What an email-to-feed service (Kill the Newsletter) adds: its own closing line, and for a writer only the address the
+// email came from. An address is never shown as a writer: the email's own byline is, or else nobody (the source is named).
+const ADDRESS = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
+const mailBody = html => String(html || "").replace(/(?:<hr\b[^>]*>\s*)?<p>\s*<small>\s*<a\b[^>]*kill-the-newsletter\.com[^>]*>[^<]{0,80}<\/a>\s*<\/small>\s*<\/p>\s*(?:<\/body>\s*)?(?:<\/html>\s*)?$/i, "");
+function writerOf(html) { return ""; }
+const feedItem = (src, f, it) => {
+  const addr = ADDRESS.test(String(it.by || "").trim().replace(/^.*<([^<>]+)>$/, "$1")), html = mailBody(it.html), by = line(addr ? writerOf(html) : it.by, 80);
+  const r = made(src, {html, title: unescape(it.title) || "Untitled", by: by === src.title ? "" : by, base: publicUrl(it.link) ? it.link : src.url, lang: f.lang});
+  return {r, facts: {title: line(it.title, 160) || "Untitled", by: by || (addr ? src.title : ""), date: it.date || Math.floor(Date.now() / 1000), words: r.words, pics: r.pics.length, gate: 0, ...(short(it.sum, it.title) ? {sub: short(it.sum, it.title)} : {})}};
+};
 async function feedPosts(env, home, src, id, ctx) {
-  const key = home + ":artl:" + id, old = JSON.parse((await env.PERCH.get(key)) || "[]"), have = new Set(old.map(o => o.p));
+  const key = home + ":artl:" + id, old = JSON.parse((await env.PERCH.get(key)) || "[]"), have = new Map(old.map(o => [o.p, o]));
   let f = null; try { f = parseFeed((await getText(src.url, "application/atom+xml, application/rss+xml, application/xml, text/xml")).text); } catch (e) { if (!old.length) throw e; }
-  const fresh = [];
+  const fresh = []; let work = 0, redone = false;
   for (const it of f ? f.items : []) {
-    if (!it.guid || fresh.length >= FEED_STEP) continue;
-    const p = "f" + await hex(id + "\n" + it.guid, 11); if (have.has(p)) continue; have.add(p);
-    const base = publicUrl(it.link) ? it.link : src.url;
-    const r = made(src, {html: it.html, title: unescape(it.title) || "Untitled", by: it.by, base, lang: f.lang});
+    if (!it.guid || work >= FEED_STEP) continue;
+    const p = "f" + await hex(id + "\n" + it.guid, 11), was = have.get(p);
+    if (was) {
+      // one made by an older conversion is made again while the feed still carries it; v counts the times its bytes
+      // changed, so a device that has it knows to fetch it again (c, kept here only, is the conversion that last saw it)
+      if (was.x || (was.c || 1) >= FEEDV) continue;
+      work++; redone = true;
+      const {r, facts} = feedItem(src, f, it), cur = await env.PERCH.get(home + ":artb:" + id + ":" + p), b = cur && JSON.parse(cur);
+      if (!b || b.text !== r.text) {
+        await store(env, home + ":artb:" + id + ":" + p, JSON.stringify({v: VERSION, text: r.text, pics: r.pics}));
+        await env.PERCH.delete(home + ":artk:" + id + ":" + p);
+        Object.assign(was, facts, {date: was.date, v: (was.v || 1) + 1});
+      }
+      was.c = FEEDV; continue;
+    }
+    work++; have.set(p, null);
+    const {r, facts} = feedItem(src, f, it);
     await store(env, home + ":artb:" + id + ":" + p, JSON.stringify({v: VERSION, text: r.text, pics: r.pics}));
-    fresh.push({p, title: line(it.title, 160) || "Untitled", by: line(it.by, 80), date: it.date || Math.floor(Date.now() / 1000), words: r.words, pics: r.pics.length, gate: 0, ...(short(it.sum, it.title) ? {sub: short(it.sum, it.title)} : {})});
+    fresh.push({p, ...facts, c: FEEDV});
   }
   let all = old.filter(o => !o.x);
-  if (fresh.length) {
+  if (fresh.length || redone) {
     all = fresh.concat(all).sort((a, b) => b.date - a.date);
     const gone = all.slice(FEED_KEEP); all = all.slice(0, FEED_KEEP);
     await store(env, key, JSON.stringify(all.concat(old.filter(o => o.x))));
     if (gone.length) ctx.waitUntil(Promise.all(gone.flatMap(g => [env.PERCH.delete(home + ":artb:" + id + ":" + g.p), env.PERCH.delete(home + ":artk:" + id + ":" + g.p)])).catch(() => {}));
   }
-  return json({items: all.slice(0, POSTS)});
+  return json({items: all.slice(0, POSTS).map(({c, ...o}) => o)});
 }
 // DELETE .../post/<p>: one post taken out of a feed's list. The feed still carries it, so the list keeps its name
 // with x: 1 in place of its facts, which is what stops the next listing from converting it again; the newest 200 such

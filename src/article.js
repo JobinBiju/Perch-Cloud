@@ -44,7 +44,7 @@ export function pictureUrl(tag, base) {
 
 // the blocks of a document in reading order: {t: text, k: "p" | "h" (chapter) | "q" | "l"} or {img: url}
 export function blocks(html, base) {
-  const out = [], re = /<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>|([^<]+)|</g;
+  const out = [], re = /<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<![a-zA-Z][^>]*>|<\?[^>]*>|<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>|([^<]+)|</g;
   let cur = "", kind = null, mark = "", prefix = "", skip = null, noteEnd = false, noteNum = false, m;
   const lists = []; let quote = 0, caption = 0, head = 0, item = null, pre = 0;
   const flush = () => {
