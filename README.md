@@ -206,6 +206,7 @@ Publications a home follows, and their posts as text a Perch reads: Substack, or
 | `GET /v1/articles/<id>/post/<p>/text` | the post as book text |
 | `GET /v1/articles/<id>/post/<p>/pics` | its pictures as one pack; `404` when it has none |
 | `GET /v1/articles/<id>/post/<p>/avatar` | its writer's picture; `404` when there is none |
+| `DELETE /v1/articles/<id>/post/<p>` | takes one post out of a feed's list for good, with its stored text and pictures: the next `posts` leaves it out, though the feed still carries it. `400` for a Substack post, whose list is Substack's own. Unfollowing a feed forgets what was removed from it |
 
 `kind` is `substack` or `feed`. `id` is ten hex digits the service makes from the source's address, so take it from `search` or `probe`; a `PUT` whose id is not its address's is refused. Up to 64 sources. `t` only grows, as with manga, and a removal is remembered for 180 days.
 

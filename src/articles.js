@@ -8,6 +8,7 @@
 //   GET /v1/articles/<id>/post/<p>/text    the post as Perch book text (see article.js)
 //   GET /v1/articles/<id>/post/<p>/pics    its pictures as a "PI" pack (see the README); 404 when it has none
 //   GET /v1/articles/<id>/post/<p>/avatar  its writer's picture, 48 x 48 grey ("PG", 8 bits); 404 when there is none
+//   DELETE /v1/articles/<id>/post/<p>      takes one post out of a feed's list for good (a feed's only: 400 for a Substack post)
 // kind is "substack" or "feed". id is ten hex digits made here from the source's address, so search and probe give
 // it and nobody else works it out. p is unique over all sources, since a device keeps a post as art-<p>.txt and its place and notes go under that name: a
 // Substack post is its number, a feed item "f" and eleven hex digits. gate 1: only the public preview can be had.
@@ -22,7 +23,7 @@ const CORS = {"access-control-allow-origin": "*", "access-control-allow-methods"
 const json = (body, status = 200, cache = "no-store") => new Response(JSON.stringify(body), {status, headers: {"content-type": "application/json", "cache-control": cache, ...CORS}});
 const bytesOut = (b, cache = "no-store") => new Response(b, {headers: {"content-type": "application/octet-stream", "content-length": String(b.byteLength), "cache-control": cache, ...CORS}});
 const fail = (status, message, retry) => { const e = new Error(message); e.status = status; if (retry) e.retry = retry; return e; };
-const MAX_SOURCES = 64, TOMB_DAYS = 180, POSTS = 25, FEED_KEEP = 100, MAX_FEED = 4 << 20, FEED_STEP = 6, MAX_PICTURE = 12 << 20, VERSION = 1;
+const MAX_SOURCES = 64, TOMB_DAYS = 180, POSTS = 25, FEED_KEEP = 100, FEED_GONE = 200, MAX_FEED = 4 << 20, FEED_STEP = 6, MAX_PICTURE = 12 << 20, VERSION = 1;
 const ID = /^[0-9a-f]{10}$/, POST = /^(?:\d{1,12}|f[0-9a-f]{11})$/;
 const PIC_W = 416, PIC_H = 672, PIC_MIN = 32;
 
@@ -222,14 +223,28 @@ async function feedPosts(env, home, src, id, ctx) {
     await store(env, home + ":artb:" + id + ":" + p, JSON.stringify({v: VERSION, text: r.text, pics: r.pics}));
     fresh.push({p, title: line(it.title, 160) || "Untitled", by: line(it.by, 80), date: it.date || Math.floor(Date.now() / 1000), words: r.words, pics: r.pics.length, gate: 0, ...(short(it.sum, it.title) ? {sub: short(it.sum, it.title)} : {})});
   }
-  let all = old;
+  let all = old.filter(o => !o.x);
   if (fresh.length) {
-    all = fresh.concat(old).sort((a, b) => b.date - a.date);
+    all = fresh.concat(all).sort((a, b) => b.date - a.date);
     const gone = all.slice(FEED_KEEP); all = all.slice(0, FEED_KEEP);
-    await store(env, key, JSON.stringify(all));
+    await store(env, key, JSON.stringify(all.concat(old.filter(o => o.x))));
     if (gone.length) ctx.waitUntil(Promise.all(gone.flatMap(g => [env.PERCH.delete(home + ":artb:" + id + ":" + g.p), env.PERCH.delete(home + ":artk:" + id + ":" + g.p)])).catch(() => {}));
   }
   return json({items: all.slice(0, POSTS)});
+}
+// DELETE .../post/<p>: one post taken out of a feed's list. The feed still carries it, so the list keeps its name
+// with x: 1 in place of its facts, which is what stops the next listing from converting it again; the newest 200 such
+// are kept. Unfollowing forgets them with the rest of the list.
+async function removePost(env, home, src, id, p, ctx) {
+  if (src.kind !== "feed" || p[0] !== "f") return json({error: "only a feed's posts can be removed"}, 400);
+  const key = home + ":artl:" + id, old = JSON.parse((await env.PERCH.get(key)) || "[]"), at = old.find(o => o.p === p);
+  if (!at) return json({error: "no such post"}, 404);
+  if (!at.x) {
+    const now = Math.floor(Date.now() / 1000), gone = old.filter(o => o.x).concat({p, x: 1, t: now}).sort((a, b) => b.t - a.t).slice(0, FEED_GONE);
+    await store(env, key, JSON.stringify(old.filter(o => !o.x && o.p !== p).concat(gone)));
+    ctx.waitUntil(Promise.all([env.PERCH.delete(home + ":artb:" + id + ":" + p), env.PERCH.delete(home + ":artk:" + id + ":" + p)]).catch(() => {}));
+  }
+  return json({removed: true});
 }
 // a post's stored text and picture places; a Substack post is fetched and converted the first time
 // one Substack post of this source, as Substack gives it
@@ -359,10 +374,11 @@ export async function articles(req, env, home, url, ctx) {
     }
     let m = /^\/v1\/articles\/([0-9a-f]{10})$/.exec(p);
     if (m) return await sources(req, env, home, m[1], ctx);
-    m = /^\/v1\/articles\/([0-9a-f]{10})\/(?:posts|post\/([0-9a-f]{1,12})\/(text|pics|avatar))$/.exec(p);
+    m = /^\/v1\/articles\/([0-9a-f]{10})\/(?:posts|post\/([0-9a-f]{1,12})(?:\/(text|pics|avatar))?)$/.exec(p);
     if (!m || (m[2] && !POST.test(m[2]))) return json({error: "not found"}, 404);
-    if (req.method !== "GET") return json({error: "method"}, 405);
+    if (req.method !== (m[2] && !m[3] ? "DELETE" : "GET")) return json({error: "method"}, 405);
     const src = await sourceOf(env, home, m[1]); if (!src) return json({error: "not a source you follow"}, 404);
+    if (m[2] && !m[3]) return await removePost(env, home, src, m[1], m[2], ctx);
     if (!m[2]) return src.kind === "substack" ? await substackPosts(src, m[1], ctx) : await feedPosts(env, home, src, m[1], ctx);
     if (m[3] === "avatar") return await avatar(env, home, src, m[1], m[2], ctx);
     if (m[3] === "pics") return await pack(req.headers.get("authorization") || "Bearer " + (url.searchParams.get("k") || ""), env, home, src, m[1], m[2], ctx);   // each picture's own request carries the key this one came with
