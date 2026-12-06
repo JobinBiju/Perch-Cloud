@@ -357,7 +357,7 @@
   .mg .foot { font-size: 13px; color: var(--dim); padding: 24px 0 8px; }
   .mg .week { display: flex; gap: 32px; padding: 16px 0; border-bottom: 1px solid var(--line); font-size: 14px; } .mg .week b { display: block; font-size: 22px; font-weight: 700; line-height: 30px; }
   /* articles: publications followed, and their posts */
-  .mg .afr { grid-template-columns: 28px minmax(0, 1.1fr) minmax(0, 1.2fr) 150px 104px; } .mg .apr { grid-template-columns: 28px minmax(0, 1fr) 180px 90px; }
+  .mg .afr { grid-template-columns: 28px minmax(0, 1.1fr) minmax(0, 1.2fr) 150px 104px; } .mg .apr { grid-template-columns: 28px minmax(0, 1fr) 180px 90px 32px; }
   .mc.sq { height: 28px; border-radius: 6px; } .mg .star { width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: 6px; background: none; color: #b5afa4; padding: 0; } .mg .star:hover { color: var(--text); } .mg .star.on { color: #c98a12; } .mg .star.on svg { fill: currentColor; }
   .mg .atitle { display: block; min-width: 0; width: 100%; border: 0; background: none; padding: 0; text-align: left; font: inherit; color: inherit; } .mg .atitle .ti { display: flex; align-items: center; gap: 6px; } .mg .atitle .ti span { min-width: 0; } .mg .atitle svg { flex: none; color: var(--dim); transition: transform .15s; } .mg .atitle[aria-expanded="true"] svg { transform: rotate(90deg); }
   .mg .arow { min-height: 52px; } .mg .arow .ti { font-size: 15px; line-height: 20px; } .mg .arow .au { font-style: normal; font-size: 13px; font-family: inherit; } .mg .arow .lk { display: grid; place-items: center; color: var(--dim); }
@@ -373,7 +373,7 @@
   .fmenu .mh { padding: 8px 10px 10px; border-bottom: 1px solid var(--line); margin-bottom: 4px; font-size: 13px; font-weight: 600; }
   .fmenu button { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px; border: 0; border-radius: 6px; background: none; font-size: 14px; text-align: left; } .fmenu button:hover { background: var(--bg); } .fmenu .grow { flex: 1; }
   .fmenu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
-  @media (max-width: 760px) { main.art { padding-left: 16px; padding-right: 16px; } main.art .sh .search { width: 110px; } .mg .row2, .mg .frow, .mg .lrow, .mg .afr, .mg .apr { grid-template-columns: 28px minmax(0, 1fr) auto; } .mg .hs { display: none; } .mg .hrow { display: none; } }
+  @media (max-width: 760px) { main.art { padding-left: 16px; padding-right: 16px; } main.art .sh .search { width: 110px; } .mg .row2, .mg .frow, .mg .lrow, .mg .afr { grid-template-columns: 28px minmax(0, 1fr) auto; } .mg .apr { grid-template-columns: 28px minmax(0, 1fr) auto 32px; } .mg .hs { display: none; } .mg .hrow { display: none; } }
   .file .chn { width: 64px; height: 30px; border: 1px solid var(--edge); border-radius: 6px; padding: 0 8px; font: inherit; font-size: 13px; margin-right: 4px; }
   .field select { height: 40px; border: 1px solid var(--edge); border-radius: 8px; padding: 0 10px; font: inherit; background: var(--card); }
 </style>
@@ -822,7 +822,8 @@ function articlesView() {
     const rows = !open ? "" : !posts ? `<div class="row2 lrow apr arow"><span></span><div class="au">Loading…</div></div>` : !posts.length ? `<div class="row2 lrow apr arow"><span></span><div class="au">No posts could be read from this source.</div></div>` : posts.map(p => {
       const x = place(p), sub = [p.by, readMins(p.words), p.gate ? "Preview only" : ""].filter(Boolean).join(" · ");
       return `<div class="row2 lrow apr arow"><span class="lk">${p.gate ? ic("lock", 14) : ""}</span><div style="min-width:0"><div class="ti ell">${esc(p.title)}</div><div class="au ell">${esc(sub)}</div></div>
-        <div class="two hs">${x ? (done(x) ? "Finished" : x.pct + "% read") + `<span>${esc(ago(x.t))} on ${esc(devName(x.dev))}</span>` : ""}</div><div class="two end dim" style="text-align:right">${esc(new Date(p.date * 1000).toLocaleDateString([], new Date(p.date * 1000).getFullYear() === new Date().getFullYear() ? {day: "numeric", month: "short"} : {day: "numeric", month: "short", year: "numeric"}))}</div></div>`;
+        <div class="two hs">${x ? (done(x) ? "Finished" : x.pct + "% read") + `<span>${esc(ago(x.t))} on ${esc(devName(x.dev))}</span>` : ""}</div><div class="two end dim" style="text-align:right">${esc(new Date(p.date * 1000).toLocaleDateString([], new Date(p.date * 1000).getFullYear() === new Date().getFullYear() ? {day: "numeric", month: "short"} : {day: "numeric", month: "short", year: "numeric"}))}</div>
+        ${f.kind === "feed" ? `<button class="icb" aria-label="Remove this post" title="Remove this post" data-act="apdel" data-id="${esc(f.id)}" data-p="${esc(p.p)}" data-title="${esc(p.title)}">${ic("trash", 16, "#6b665e")}</button>` : "<span></span>"}</div>`;
     }).join("");
     return `<div class="row2 frow afr"><button class="star${f.fav ? " on" : ""}" data-act="astar" data-id="${esc(f.id)}" data-fav="${f.fav ? 0 : 1}" aria-pressed="${!!f.fav}" aria-label="Favourite" title="${f.fav ? "A favourite" : "Make a favourite"}">${ic("star", 18)}</button>
       <button class="atitle" data-act="aopen" data-id="${esc(f.id)}" aria-expanded="${open}"><div class="ti">${ic("right", 14)}<span class="ell">${esc(f.title)}</span></div><div class="au ell">${f.kind === "substack" ? "Substack" : "Feed"} · ${esc(hostOf(f.url))}</div></button>
@@ -1280,6 +1281,11 @@ document.addEventListener("click", async e => {
   else if (act === "afeedadd") addFeed();
   else if (act === "afollow") { try { await followSource(t.dataset); toast("Following. It appears in Articles on each Sticky"); } catch (err) { toast("Could not follow it: " + err.message); } loadArticles(true); }
   else if (act === "astar") { const fav = +t.dataset.fav; try { await cw("/v1/articles/" + t.dataset.id, {method: "PUT", headers: {"content-type": "application/json"}, body: JSON.stringify({fav})}); A.recent[t.dataset.id] = {...(A.recent[t.dataset.id] || {}), at: Date.now(), fav}; } catch (err) { toast("Could not do that: " + err.message); } loadArticles(true); }
+  else if (act === "apdel") {
+    if (!confirm("Remove \u201c" + t.dataset.title + "\u201d from this feed? It will not be listed again, here or on a Sticky.")) return;
+    try { await cw("/v1/articles/" + t.dataset.id + "/post/" + t.dataset.p, {method: "DELETE"}); A.posts[t.dataset.id] = (A.posts[t.dataset.id] || []).filter(p => p.p !== t.dataset.p); toast("Removed"); } catch (err) { toast("Could not do that: " + err.message); }
+    render();
+  }
   else if (act === "aunfollow") { if (!confirm("Unfollow \u201c" + t.dataset.title + "\u201d? Each Sticky removes its posts at its next check.")) return; try { await cw("/v1/articles/" + t.dataset.id, {method: "DELETE"}); A.recent[t.dataset.id] = {at: Date.now(), del: true}; if (A.open === t.dataset.id) A.open = null; toast("Unfollowed"); } catch (err) { toast("Could not do that: " + err.message); } loadArticles(true); }
   else if (act === "mchoose") $("#mpick").click();
   else if (act === "mrmfile") { S.imp.items.splice(+t.dataset.k, 1); render(); }
