@@ -166,7 +166,7 @@ async function search(q, ctx) {
 }
 
 // ---- the sources a home follows: one key each, the facts in its metadata, so the list reads no values
-const shown = (it, logos) => it.del ? {id: it.id, del: 1, t: it.t} : {id: it.id, kind: it.kind, title: it.title, url: it.url, fav: it.fav ? 1 : 0, t: it.t, ...(logos && it.logo && !PLAIN.test(it.logo) ? {logo: /\.ico(?:$|\?)/i.test(it.logo) ? it.logo : small(it.logo)} : {})};   // flat, and in this order; logo, only for ?logos=1 (a browser's): its picture's address at list size, once it is known
+const shown = (it, logos) => it.del ? {id: it.id, del: 1, t: it.t} : {id: it.id, kind: it.kind, title: it.title, url: it.url, fav: it.fav ? 1 : 0, t: it.t, ...(it.lv ? {lv: it.lv} : {}), ...(logos && it.logo && !PLAIN.test(it.logo) ? {logo: /\.ico(?:$|\?)/i.test(it.logo) ? it.logo : small(it.logo)} : {})};   // flat, and in this order; logo, only for ?logos=1 (a browser's): its picture's address at list size, once it is known
 const metaFits = m => new TextEncoder().encode(JSON.stringify(m)).length <= 1000;   // KV keeps at most 1,024 bytes of metadata
 // A source's own picture: a Substack publication's logo, a feed's image or icon, else its site's icon. Found once and
 // kept in the source's metadata ("" when it has none); t is left alone, since nothing a device keeps depends on it.
@@ -185,12 +185,18 @@ async function findLogo(src) {
   try { const u = site.origin + "/favicon.ico", r = await get(u, "image/*", 1 << 20), b = new Uint8Array(r.bytes); if (b.length > 22 && ((b[0] === 0 && b[1] === 0 && b[2] === 1) || (b[0] === 0x89 && b[1] === 0x50))) return u; } catch (e) {}   // the icon a site keeps where browsers look for it
   return "";
 }
-async function logoOf(env, home, id, src) {
-  if (known(src.logo)) return src.logo;
+const LOGO_AGAIN = 30 * 86400;   // a logo is looked for again after this long: a publication may change it
+// lv, in a source's entry, is a small number that changes whenever its logo does: a device that keeps the picture fetches it again when lv differs
+async function logoOf(env, home, id, src, again) {
+  if (known(src.logo) && !again) return src.logo;
   let logo = ""; try { logo = await findLogo(src); } catch (e) { if (e.status === 429) throw e; }
-  const cur = (await env.PERCH.getWithMetadata(home + ":art:" + id)).metadata;
-  if (logo.length > 300 || (cur && !metaFits({...cur, logo}))) logo = "";
-  if (cur && !cur.del && !known(cur.logo)) await store(env, home + ":art:" + id, "", {metadata: {...cur, logo}});
+  const cur = (await env.PERCH.getWithMetadata(home + ":art:" + id)).metadata, had = cur && known(cur.logo) ? cur.logo : "";
+  if (logo.length > 300) logo = "";
+  if (!logo) logo = had;   // a look that found nothing does not take away the one it has
+  if (cur && !cur.del) {
+    const lv = cur.logo !== undefined && cur.logo !== logo ? ((cur.lv | 0) % 9999) + 1 : cur.lv | 0, meta = {...cur, logo, lc: Math.floor(Date.now() / 1000), ...(lv ? {lv} : {})};
+    if (metaFits(meta)) await store(env, home + ":art:" + id, "", {metadata: meta}); else if (!had) logo = "";
+  }
   return logo;
 }
 const sourceOf = async (env, home, id) => { const m = (await env.PERCH.getWithMetadata(home + ":art:" + id)).metadata; return m && !m.del ? m : null; };
@@ -200,7 +206,7 @@ async function sources(req, env, home, id, ctx, logos) {
   if (!id) {
     if (req.method !== "GET") return json({error: "method"}, 405);
     const items = (await keysOf(env, prefix)).filter(k => k.metadata).map(k => ({id: k.name.slice(prefix.length), ...k.metadata}));
-    ctx.waitUntil(Promise.all(items.filter(it => !it.del && !known(it.logo)).slice(0, 2).map(it => logoOf(env, home, it.id, it).catch(() => {}))));   // a source followed before logos were kept is asked about, a couple a listing
+    ctx.waitUntil(Promise.all(items.filter(it => !it.del && (!known(it.logo) || Date.now() / 1000 - (it.lc | 0) > LOGO_AGAIN)).slice(0, 2).map(it => logoOf(env, home, it.id, it, true).catch(() => {}))));   // a source followed before logos were kept is asked about, a couple a listing
     return json({items: items.map(it => shown(it, logos)).sort((a, b) => a.id < b.id ? -1 : 1)});
   }
   if (req.method !== "PUT" && req.method !== "DELETE") return json({error: "method"}, 405);
@@ -219,7 +225,7 @@ async function sources(req, env, home, id, ctx, logos) {
     const url = kind === "substack" ? u.origin : u.href;
     if (await idOf(url) !== id) return json({error: "that id is not this address's; ask /v1/articles/probe for it"}, 400);
     if (!live && (await keysOf(env, prefix)).filter(k => k.metadata && !k.metadata.del).length >= MAX_SOURCES) return json({error: "too many sources"}, 409);
-    meta = {kind, url, title: live ? live.title : "", fav: live ? live.fav || 0 : 0, ...(live && live.url === url && known(live.logo) ? {logo: live.logo} : {})};
+    meta = {kind, url, title: live ? live.title : "", fav: live ? live.fav || 0 : 0, ...(live && live.url === url && known(live.logo) ? {logo: live.logo, ...(live.lc ? {lc: live.lc} : {})} : {}), ...(live && live.lv ? {lv: live.lv} : {})};
   }
   if (b.title !== undefined || !meta.title) meta.title = line(b.title, 120) || meta.title || new URL(meta.url).hostname;
   if (b.fav !== undefined) meta.fav = b.fav ? 1 : 0;
