@@ -165,7 +165,8 @@ async function search(q, ctx) {
 }
 
 // ---- the sources a home follows: one key each, the facts in its metadata, so the list reads no values
-const shown = it => it.del ? {id: it.id, del: 1, t: it.t} : {id: it.id, kind: it.kind, title: it.title, url: it.url, fav: it.fav ? 1 : 0, t: it.t, ...(it.logo ? {logo: /\.ico(?:$|\?)/i.test(it.logo) ? it.logo : small(it.logo)} : {})};   // flat, and in this order; logo: its picture's address at list size, once it is known
+const shown = (it, logos) => it.del ? {id: it.id, del: 1, t: it.t} : {id: it.id, kind: it.kind, title: it.title, url: it.url, fav: it.fav ? 1 : 0, t: it.t, ...(logos && it.logo ? {logo: /\.ico(?:$|\?)/i.test(it.logo) ? it.logo : small(it.logo)} : {})};   // flat, and in this order; logo, only for ?logos=1 (a browser's): its picture's address at list size, once it is known
+const metaFits = m => new TextEncoder().encode(JSON.stringify(m)).length <= 1000;   // KV keeps at most 1,024 bytes of metadata
 // A source's own picture: a Substack publication's logo, a feed's image or icon, else its site's icon. Found once and
 // kept in the source's metadata ("" when it has none); t is left alone, since nothing a device keeps depends on it.
 const iconOf = (html, base) => { for (const rel of ["apple-touch-icon(?:-precomposed)?", "(?:shortcut )?icon"]) { const m = new RegExp("<link\\b[^>]*\\brel\\s*=\\s*[\"']" + rel + "[\"'][^>]*>", "i").exec(html), h = m && /\bhref\s*=\s*["']([^"']+)["']/i.exec(m[0]); if (h) try { const u = publicUrl(new URL(unescape(h[1]), base).href); if (u && !/\.svg(?:$|\?)/i.test(u.pathname)) return u.href; } catch (e) {} } return ""; };   // a drawing (.svg) cannot be made into a picture here
@@ -182,18 +183,19 @@ async function logoOf(env, home, id, src) {
   if (src.logo !== undefined) return src.logo;
   let logo = ""; try { logo = await findLogo(src); } catch (e) { if (e.status === 429) throw e; }
   const cur = (await env.PERCH.getWithMetadata(home + ":art:" + id)).metadata;
+  if (logo.length > 300 || (cur && !metaFits({...cur, logo}))) logo = "";
   if (cur && !cur.del && cur.logo === undefined) await store(env, home + ":art:" + id, "", {metadata: {...cur, logo}});
   return logo;
 }
 const sourceOf = async (env, home, id) => { const m = (await env.PERCH.getWithMetadata(home + ":art:" + id)).metadata; return m && !m.del ? m : null; };
 async function clearSource(env, home, id) { for (const pre of [":artb:", ":artk:"]) for (const k of await keysOf(env, home + pre + id + ":")) await env.PERCH.delete(k.name); await env.PERCH.delete(home + ":artl:" + id); }
-async function sources(req, env, home, id, ctx) {
+async function sources(req, env, home, id, ctx, logos) {
   const prefix = home + ":art:", now = Math.floor(Date.now() / 1000);
   if (!id) {
     if (req.method !== "GET") return json({error: "method"}, 405);
     const items = (await keysOf(env, prefix)).filter(k => k.metadata).map(k => ({id: k.name.slice(prefix.length), ...k.metadata}));
     ctx.waitUntil(Promise.all(items.filter(it => !it.del && it.logo === undefined).slice(0, 2).map(it => logoOf(env, home, it.id, it).catch(() => {}))));   // a source followed before logos were kept is asked about, a couple a listing
-    return json({items: items.map(shown).sort((a, b) => a.id < b.id ? -1 : 1)});
+    return json({items: items.map(it => shown(it, logos)).sort((a, b) => a.id < b.id ? -1 : 1)});
   }
   if (req.method !== "PUT" && req.method !== "DELETE") return json({error: "method"}, 405);
   const cur = (await env.PERCH.getWithMetadata(prefix + id)).metadata, t = Math.max(now, cur ? cur.t + 1 : 0);   // t only grows, so every device sees the change
@@ -479,7 +481,7 @@ async function postAt(u) {
     const share = u.hostname === "open.substack.com" && /^\/pub\/([a-z0-9-]{1,60})\/p\/([A-Za-z0-9_-]{1,200})(?:\/|$)/.exec(u.pathname), own = !main && u.hostname !== "open.substack.com" && /^\/p\/([A-Za-z0-9_-]{1,200})(?:\/|$)/.exec(u.pathname);
     if (!share && !own) return null;
     origin = share ? "https://" + share[1].toLowerCase() + ".substack.com" : u.origin;
-    let j; try { j = await getJson(origin + "/api/v1/posts/" + (share ? share[2] : own[1])); } catch (e) { if (share || /\.substack\.com$/.test(u.hostname)) throw fail(404, "that post was not found on Substack"); return null; }   // a /p/ page somewhere else is not Substack's
+    let j; try { j = await getJson(origin + "/api/v1/posts/" + (share ? share[2] : own[1])); } catch (e) { if (e.status === 429) throw e; if (share || /\.substack\.com$/.test(u.hostname)) throw fail(404, "that post was not found on Substack"); return null; }   // a /p/ page somewhere else may not be Substack's: what follows the link decides
     if (!j || !j.id || !j.title) return null;
     n = String(j.id);
   }
@@ -497,9 +499,11 @@ async function savePost(env, home, at) {   // the text first, then the entry tha
   if (cur && !cur.del) return {id: at.p, ...cur};
   if ((await keysOf(env, prefix)).filter(k => k.metadata && !k.metadata.del).length >= MAX_READING) throw fail(409, "the reading list is full");
   const {r, b} = substackMade(at.src, at.post), post = at.post, sub = subOf(post.subtitle, post.title);
-  await store(env, home + ":readb:" + at.p, JSON.stringify(b));
-  const meta = {url: publicUrl(post.canonical_url) ? String(post.canonical_url).slice(0, 600) : at.src.url, title: line(post.title, 160), by: line(names(post), 80), pub: at.src.title, purl: at.src.url, date: Math.floor(Date.parse(post.post_date) / 1000) || 0, added: now,
-    words: r.words, pics: r.pics.length, gate: post.audience === "everyone" ? 0 : 1, ...(sub ? {sub} : {}), ...(at.logo ? {logo: at.logo} : {}), c: VERSION, t: Math.max(now, cur ? cur.t + 1 : 0)};
+  await store(env, home + ":readb:" + at.p, JSON.stringify({...b, lg: at.logo || ""}));
+  const meta = {url: publicUrl(post.canonical_url) && String(post.canonical_url).length <= 300 ? String(post.canonical_url) : at.src.url, title: line(post.title, 160), by: line(names(post), 80), pub: at.src.title, purl: at.src.url, date: Math.floor(Date.parse(post.post_date) / 1000) || 0, added: now,
+    words: r.words, pics: r.pics.length, gate: post.audience === "everyone" ? 0 : 1, ...(sub ? {sub} : {}), c: VERSION, t: Math.max(now, cur ? cur.t + 1 : 0)};
+  if (!metaFits(meta)) delete meta.sub;
+  while (!metaFits(meta) && meta.title.length > 20) meta.title = meta.title.slice(0, -10).trim();
   await store(env, prefix + at.p, "", {metadata: meta});
   return {id: at.p, ...meta};
 }
@@ -528,7 +532,7 @@ async function reading(req, env, home, url, ctx) {
   if (req.method !== "GET") return json({error: "method"}, 405);
   if (!live) return json({error: "not on the reading list"}, 404);
   const src = readSrc(live), bkey = home + ":readb:" + id;
-  if (m[2] === "logo") return await face(env, live.logo || "", ctx, "this post's publication has no picture");
+  if (m[2] === "logo") { const cur = await env.PERCH.get(bkey), b = cur && JSON.parse(cur); return await face(env, (b && b.lg) || "", ctx, "this post's publication has no picture"); }
   if (m[2] === "avatar") return await avatar(env, bkey, src, id, ctx);
   if (m[2] === "pics") return await pack(req.headers.get("authorization") || "Bearer " + (url.searchParams.get("k") || ""), env, bkey, home + ":readk:" + id, src, id, ctx);
   return bytesOut(new TextEncoder().encode((await bundle(env, bkey, src, id)).text));
@@ -541,7 +545,9 @@ async function linkAt(raw) {
   const at = u && await postAt(u); if (at) return {is: "post", at};
   const source = await probe(raw);
   // a page inside a site is an article, not the site: following the whole site for it would not be what was asked
-  if (u && source.kind === "feed" && u.pathname.replace(/\/+$/, "") && source.url !== u.href) throw fail(422, "only Substack posts can be saved for now; that page's site can be followed from its front page");
+  const inside = u && u.pathname.replace(/\/+$/, "") && !/^(?:www\.|open\.)?substack\.com$/.test(u.hostname);
+  if (inside && source.kind === "substack" && !/^\/feed\/?$/.test(u.pathname)) throw fail(/^\/p\//.test(u.pathname) ? 404 : 422, /^\/p\//.test(u.pathname) ? "that post could not be read just now; try again" : "that page is not a post; its publication can be followed from its front page");
+  if (inside && source.kind === "feed" && source.url !== u.href) throw fail(422, "only Substack posts can be saved for now; that page's site can be followed from its front page");
   return {is: "source", source};
 }
 const postFacts = at => ({id: at.p, url: publicUrl(at.post.canonical_url) ? at.post.canonical_url : at.src.url, title: line(at.post.title, 160), by: line(names(at.post), 80), pub: at.src.title, date: Math.floor(Date.parse(at.post.post_date) / 1000) || 0, gate: at.post.audience === "everyone" ? 0 : 1});
@@ -552,7 +558,7 @@ export async function articles(req, env, home, url, ctx) {
     const owner = await env.PERCH.get("shelf:owner");   // these routes fetch and store, so they are the shelf owner's
     if (owner && owner !== home) return (p === "/v1/articles" || p === "/v1/reading") && req.method === "GET" ? json({items: []}) : json({error: "articles belong to the home that owns this shelf"}, 403);
     if (p.startsWith("/v1/reading")) return await reading(req, env, home, url, ctx);
-    if (p === "/v1/articles") return await sources(req, env, home, "", ctx);
+    if (p === "/v1/articles") return await sources(req, env, home, "", ctx, url.searchParams.get("logos") === "1");
     if (p === "/v1/articles/link") {   // what a link is, storing nothing
       if (req.method !== "GET") return json({error: "method"}, 405);
       const l = await linkAt(url.searchParams.get("url"));
