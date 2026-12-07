@@ -770,8 +770,9 @@ function mangaView() {
 }
 
 // ---- articles, from the sync service: Substack publications and feeds followed, their newest posts, and how far each was read
-const A = {src: null, q: "", res: null, busy: false, posts: {}, pos: {}, err: "", at: 0, recent: {}, open: null, gone: {}, rl: null, saved: {},   // recent: as with manga; gone: posts just removed from a feed or the reading list, which a list read in the next minute may still name; saved: posts just added, until the list names them
+const A = {src: null, q: "", res: null, busy: false, posts: {}, pos: {}, err: "", at: 0, recent: (() => { try { const r = JSON.parse(sessionStorage.getItem("arecent") || "{}"); for (const k in r) if (!(Date.now() - r[k].at < 90000)) delete r[k]; return r; } catch (e) { return {}; } })(), open: null, gone: {}, rl: null, saved: {},   // recent: as with manga; gone: posts just removed from a feed or the reading list, which a list read in the next minute may still name; saved: posts just added, until the list names them
   tab: store.atab === "follow" ? "follow" : store.atab === "read" ? "read" : "", rsort: store.arsort || "new", fsort: store.afsort || "recent", lv: "", link: null};   // tab: the one last shown ("" until there is a list to choose by); link: what the last pasted link did
+const keepRecent = () => { try { sessionStorage.setItem("arecent", JSON.stringify(A.recent)); } catch (e) {} };   // a reload within the minute still knows what this page just followed or unfollowed
 async function loadArticles(force) {
   if (!C.on || (!force && A.src && Date.now() - A.at < 60000)) return;
   try {
@@ -781,6 +782,7 @@ async function loadArticles(force) {
       const base = cur && !cur.del ? cur : r.it;   // a star set on a source the list does not show yet has its follow to stand on
       if (caught || Date.now() - r.at > 90000) delete A.recent[id]; else if (r.del) byId[id] = {id, del: 1}; else if (base) byId[id] = {...base, ...(r.fav === undefined ? {} : {fav: r.fav})};
     }
+    keepRecent();
     A.src = Object.values(byId).filter(x => !x.del).sort((a, b) => (b.fav || 0) - (a.fav || 0) || a.title.localeCompare(b.title)); A.at = Date.now(); A.err = "";
     try { A.pos = await mj("/v1/pos"); } catch (e) {}   // a post's reading place is kept as "art-<p>.txt", the file a Sticky keeps it in
     try {   // the reading list: posts saved by their links (a service without one yet answers 404)
@@ -805,7 +807,7 @@ function articleSearch(q) {
 }
 async function followSource(it) {
   await cw("/v1/articles/" + it.id, {method: "PUT", headers: {"content-type": "application/json"}, body: JSON.stringify({kind: it.kind, url: it.url, title: it.title})});
-  A.recent[it.id] = {at: Date.now(), it: {id: it.id, kind: it.kind, title: it.title, url: it.url, fav: 0, t: Math.floor(Date.now() / 1000)}};
+  A.recent[it.id] = {at: Date.now(), it: {id: it.id, kind: it.kind, title: it.title, url: it.url, fav: 0, t: Math.floor(Date.now() / 1000)}}; keepRecent();
 }
 // one pasted link: the service says what it is. A post goes on the reading list, anything else is followed; the list
 // it went to is shown, and the line under the field says what happened, with an undo
@@ -818,7 +820,7 @@ async function addLink() {
       A.saved[r.id] = {at: Date.now(), it: r}; delete A.gone[r.id]; if (A.rl && !A.rl.some(x => x.id === r.id)) A.rl.unshift(r);
       A.link = {ok: true, kind: "post", id: r.id, words: "Added to Reading list: \u201c" + r.title + "\u201d" + (r.pub ? " \u00b7 " + r.pub : "")}; setTab("read");
     } else {
-      A.recent[r.id] = {at: Date.now(), it: {id: r.id, kind: r.kind, title: r.title, url: r.url, fav: r.fav || 0, t: Math.floor(Date.now() / 1000)}};
+      A.recent[r.id] = {at: Date.now(), it: {id: r.id, kind: r.kind, title: r.title, url: r.url, fav: r.fav || 0, t: Math.floor(Date.now() / 1000), ...(r.logo ? {logo: r.logo} : {})}}; keepRecent();
       A.link = {ok: true, kind: "source", id: r.id, words: "Following " + r.title + ". It appears under Following on each Sticky."}; setTab("follow");
     }
     A.lv = ""; toast(A.link.words);
@@ -832,7 +834,7 @@ async function undoLink() {
   const l = A.link; if (!l || !l.ok) return; A.link = null;
   try {
     if (l.kind === "post") { await cw("/v1/reading/" + l.id, {method: "DELETE"}); A.gone[l.id] = Date.now(); delete A.saved[l.id]; if (A.rl) A.rl = A.rl.filter(x => x.id !== l.id); }
-    else { await cw("/v1/articles/" + l.id, {method: "DELETE"}); A.recent[l.id] = {at: Date.now(), del: true}; }
+    else { await cw("/v1/articles/" + l.id, {method: "DELETE"}); A.recent[l.id] = {at: Date.now(), del: true}; keepRecent(); }
     toast("Undone");
   } catch (e) { toast("Could not undo it: " + e.message); }
   render(); loadArticles(true);
@@ -1349,7 +1351,7 @@ document.addEventListener("click", async e => {
     try { await cw("/v1/articles/" + t.dataset.id + "/post/" + t.dataset.p, {method: "DELETE"}); A.gone[t.dataset.p] = Date.now(); A.posts[t.dataset.id] = (A.posts[t.dataset.id] || []).filter(p => p.p !== t.dataset.p); toast("Removed"); } catch (err) { toast("Could not do that: " + err.message); }
     render();
   }
-  else if (act === "aunfollow") { if (!confirm("Unfollow \u201c" + t.dataset.title + "\u201d? Each Sticky removes its posts at its next check.")) return; try { await cw("/v1/articles/" + t.dataset.id, {method: "DELETE"}); A.recent[t.dataset.id] = {at: Date.now(), del: true}; if (A.open === t.dataset.id) A.open = null; toast("Unfollowed"); } catch (err) { toast("Could not do that: " + err.message); } loadArticles(true); }
+  else if (act === "aunfollow") { if (!confirm("Unfollow \u201c" + t.dataset.title + "\u201d? Each Sticky removes its posts at its next check.")) return; try { await cw("/v1/articles/" + t.dataset.id, {method: "DELETE"}); A.recent[t.dataset.id] = {at: Date.now(), del: true}; keepRecent(); if (A.open === t.dataset.id) A.open = null; toast("Unfollowed"); } catch (err) { toast("Could not do that: " + err.message); } loadArticles(true); }
   else if (act === "mchoose") $("#mpick").click();
   else if (act === "mrmfile") { S.imp.items.splice(+t.dataset.k, 1); render(); }
   else if (act === "mimport") runImport();

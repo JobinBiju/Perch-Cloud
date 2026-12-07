@@ -206,7 +206,7 @@ async function sources(req, env, home, id, ctx, logos) {
   if (!id) {
     if (req.method !== "GET") return json({error: "method"}, 405);
     const items = (await keysOf(env, prefix)).filter(k => k.metadata).map(k => ({id: k.name.slice(prefix.length), ...k.metadata}));
-    ctx.waitUntil(Promise.all(items.filter(it => !it.del && (!known(it.logo) || Date.now() / 1000 - (it.lc | 0) > LOGO_AGAIN)).slice(0, 2).map(it => logoOf(env, home, it.id, it, true).catch(() => {}))));   // a source followed before logos were kept is asked about, a couple a listing
+    ctx.waitUntil(Promise.all(items.filter(it => !it.del && (!known(it.logo) || now - (it.lc | 0) > LOGO_AGAIN)).sort((a, b) => known(a.logo) - known(b.logo)).slice(0, 2).map(it => logoOf(env, home, it.id, it, true).catch(() => {}))));   // a source followed before logos were kept is asked about, a couple a listing
     return json({items: items.map(it => shown(it, logos)).sort((a, b) => a.id < b.id ? -1 : 1)});
   }
   if (req.method !== "PUT" && req.method !== "DELETE") return json({error: "method"}, 405);
@@ -226,13 +226,14 @@ async function sources(req, env, home, id, ctx, logos) {
     if (await idOf(url) !== id) return json({error: "that id is not this address's; ask /v1/articles/probe for it"}, 400);
     if (!live && (await keysOf(env, prefix)).filter(k => k.metadata && !k.metadata.del).length >= MAX_SOURCES) return json({error: "too many sources"}, 409);
     meta = {kind, url, title: live ? live.title : "", fav: live ? live.fav || 0 : 0, ...(live && live.url === url && known(live.logo) ? {logo: live.logo, ...(live.lc ? {lc: live.lc} : {})} : {}), ...(live && live.lv ? {lv: live.lv} : {})};
+    if (!known(meta.logo)) try { const l = await findLogo({kind, url}); if (l.length <= 300 && metaFits({...meta, title: "x".repeat(120), logo: l, lc: now, t})) { meta.logo = l; meta.lc = now; } } catch (e) {}   // its logo, looked for as it is followed; a look that fails is made again by the list
   }
   if (b.title !== undefined || !meta.title) meta.title = line(b.title, 120) || meta.title || new URL(meta.url).hostname;
   if (b.fav !== undefined) meta.fav = b.fav ? 1 : 0;
   if (live && live.title === meta.title && (live.fav || 0) === meta.fav && live.url === meta.url) return json({stored: true, ...shown({id, ...live})});
   meta.t = t;
   await store(env, prefix + id, "", {metadata: meta});
-  return json({stored: true, ...shown({id, ...meta})});
+  return json({stored: true, ...shown({id, ...meta}, req.headers.get("x-logos") === "1")});
 }
 
 // ---- posts
@@ -595,7 +596,7 @@ export async function articles(req, env, home, url, ctx) {
       let b; try { b = await req.json(); } catch (e) { return json({error: "bad json"}, 400); }
       const l = await linkAt(b && b.url);
       if (l.is === "post") { const it = await savePost(env, home, l.at); return json({is: "post", ...readShown(it)}); }
-      const r = await sources(new Request("https://perch.self/v1/articles/" + l.source.id, {method: "PUT", body: JSON.stringify({kind: l.source.kind, url: l.source.url, title: l.source.title})}), env, home, l.source.id, ctx), j = await r.json();
+      const r = await sources(new Request("https://perch.self/v1/articles/" + l.source.id, {method: "PUT", headers: {"x-logos": "1"}, body: JSON.stringify({kind: l.source.kind, url: l.source.url, title: l.source.title})}), env, home, l.source.id, ctx), j = await r.json();
       if (r.status !== 200) return json(j, r.status);
       const {stored, ...it} = j; return json({is: "source", ...it});
     }
