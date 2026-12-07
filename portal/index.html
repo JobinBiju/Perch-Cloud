@@ -361,6 +361,12 @@
   .mc.sq { height: 28px; border-radius: 6px; } .mg .star { width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: 6px; background: none; color: #b5afa4; padding: 0; } .mg .star:hover { color: var(--text); } .mg .star.on { color: #c98a12; } .mg .star.on svg { fill: currentColor; }
   .mg .atitle { display: block; min-width: 0; width: 100%; border: 0; background: none; padding: 0; text-align: left; font: inherit; color: inherit; } .mg .atitle .ti { display: flex; align-items: center; gap: 6px; } .mg .atitle .ti span { min-width: 0; } .mg .atitle svg { flex: none; color: var(--dim); transition: transform .15s; } .mg .atitle[aria-expanded="true"] svg { transform: rotate(90deg); }
   .mg .arow { min-height: 52px; } .mg .arow .ti { font-size: 15px; line-height: 20px; } .mg .arow .au { font-style: normal; font-size: 13px; font-family: inherit; } .mg .arow .lk { display: grid; place-items: center; color: var(--dim); }
+  .mg .atop { padding: 0 0 14px; border-bottom: 1px solid var(--line); gap: 14px; flex-wrap: wrap; }
+  .atabs { display: flex; padding: 4px; border-radius: 22px; background: var(--off); } .atabs button { height: 36px; padding: 0 16px; border: 0; border-radius: 18px; background: none; display: inline-flex; align-items: center; gap: 6px; font: inherit; font-weight: 600; color: var(--dim); } .atabs button span { font-size: 13px; font-weight: 400; } .atabs button.on { background: var(--card); box-shadow: 0 1px 2px rgba(29,27,24,.12); color: var(--text); }
+  .asort { display: inline-flex; align-items: center; gap: 8px; } .asort select { height: 32px; border: 1px solid var(--edge); border-radius: 8px; padding: 0 8px; font: inherit; font-size: 14px; font-weight: 500; background: var(--card); color: var(--text); }
+  .mg .rlr { grid-template-columns: minmax(0, 1fr) 200px 90px 104px; }
+  .mg .afeed .said { display: flex; align-items: center; gap: 8px; font-weight: 500; } .mg .afeed .said span { flex: 1; min-width: 0; } .mg .afeed .said.ok { color: #2f7a46; } .mg .afeed .said.no { color: #b3261e; } .mg .afeed .said .tbtn { color: var(--text); }
+  .mg .afeed.bad input { border-color: #b3261e; }
   .mg .afeed { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px 0; border-bottom: 1px solid var(--line); } .mg .afeed input { flex: 1; min-width: 200px; height: 36px; border: 1px solid var(--edge); border-radius: 8px; padding: 0 12px; font: inherit; color: var(--text); background: var(--card); outline: 0; } .mg .afeed input:focus { border-color: var(--text); } .mg .afeed p { flex-basis: 100%; margin: 0; font-size: 13px; line-height: 19px; color: var(--dim); }
   @media (prefers-reduced-motion: reduce) { .mg .atitle svg { transition: none; } }
   /* folders on the shelf: a group a folder, and a chip on each book that moves it */
@@ -373,7 +379,7 @@
   .fmenu .mh { padding: 8px 10px 10px; border-bottom: 1px solid var(--line); margin-bottom: 4px; font-size: 13px; font-weight: 600; }
   .fmenu button { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px; border: 0; border-radius: 6px; background: none; font-size: 14px; text-align: left; } .fmenu button:hover { background: var(--bg); } .fmenu .grow { flex: 1; }
   .fmenu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
-  @media (max-width: 760px) { main.art { padding-left: 16px; padding-right: 16px; } main.art .sh .search { width: 110px; } .mg .row2, .mg .frow, .mg .lrow, .mg .afr { grid-template-columns: 28px minmax(0, 1fr) auto; } .mg .apr { grid-template-columns: 28px minmax(0, 1fr) auto 32px; } .mg .hs { display: none; } .mg .hrow { display: none; } }
+  @media (max-width: 760px) { main.art { padding-left: 16px; padding-right: 16px; } main.art .sh .search { width: 110px; } .mg .row2, .mg .frow, .mg .lrow, .mg .afr { grid-template-columns: 28px minmax(0, 1fr) auto; } .mg .rlr { grid-template-columns: minmax(0, 1fr) auto; } .atabs { flex: 1 1 100%; } .atabs button { flex: 1; justify-content: center; } .mg .apr { grid-template-columns: 28px minmax(0, 1fr) auto 32px; } .mg .hs { display: none; } .mg .hrow { display: none; } }
   .file .chn { width: 64px; height: 30px; border: 1px solid var(--edge); border-radius: 6px; padding: 0 8px; font: inherit; font-size: 13px; margin-right: 4px; }
   .field select { height: 40px; border: 1px solid var(--edge); border-radius: 8px; padding: 0 10px; font: inherit; background: var(--card); }
 </style>
@@ -764,7 +770,8 @@ function mangaView() {
 }
 
 // ---- articles, from the sync service: Substack publications and feeds followed, their newest posts, and how far each was read
-const A = {src: null, q: "", res: null, busy: false, posts: {}, pos: {}, err: "", at: 0, recent: {}, open: null, feed: false, adding: false, gone: {}};   // recent: as with manga; gone: posts just removed from a feed, which a list read in the next minute may still name
+const A = {src: null, q: "", res: null, busy: false, posts: {}, pos: {}, err: "", at: 0, recent: {}, open: null, gone: {}, rl: null, saved: {},   // recent: as with manga; gone: posts just removed from a feed or the reading list, which a list read in the next minute may still name; saved: posts just added, until the list names them
+  tab: store.atab === "follow" ? "follow" : store.atab === "read" ? "read" : "", rsort: store.arsort || "new", fsort: store.afsort || "recent", lv: "", link: null};   // tab: the one last shown ("" until there is a list to choose by); link: what the last pasted link did
 async function loadArticles(force) {
   if (!C.on || (!force && A.src && Date.now() - A.at < 60000)) return;
   try {
@@ -776,6 +783,12 @@ async function loadArticles(force) {
     }
     A.src = Object.values(byId).filter(x => !x.del).sort((a, b) => (b.fav || 0) - (a.fav || 0) || a.title.localeCompare(b.title)); A.at = Date.now(); A.err = "";
     try { A.pos = await mj("/v1/pos"); } catch (e) {}   // a post's reading place is kept as "art-<p>.txt", the file a Sticky keeps it in
+    try {   // the reading list: posts saved by their links (a service without one yet answers 404)
+      const r = (await mj("/v1/reading")).items.filter(x => !x.del && !(Date.now() - A.gone[x.id] < 90000)), ids = new Set(r.map(x => x.id));
+      for (const [id, x] of Object.entries(A.saved)) { if (ids.has(id) || Date.now() - x.at > 90000) delete A.saved[id]; else r.push(x.it); }
+      A.rl = r;
+    } catch (e) { A.rl = A.rl || []; }
+    if (!A.tab) A.tab = A.rl.length ? "read" : "follow";
     render();
     for (const f of A.src) { try { A.posts[f.id] = (await mj("/v1/articles/" + f.id + "/posts")).items.filter(p => !(Date.now() - A.gone[p.p] < 90000)); } catch (e) { A.posts[f.id] = A.posts[f.id] || []; } if (location.hash === "#/articles" || (location.hash.startsWith("#/notes") && N.edit === null)) render(); }
   } catch (e) { A.err = e.status === 403 ? "Articles belong to the home that owns this shelf." : "Could not reach the sync service"; render(); }
@@ -794,47 +807,92 @@ async function followSource(it) {
   await cw("/v1/articles/" + it.id, {method: "PUT", headers: {"content-type": "application/json"}, body: JSON.stringify({kind: it.kind, url: it.url, title: it.title})});
   A.recent[it.id] = {at: Date.now(), it: {id: it.id, kind: it.kind, title: it.title, url: it.url, fav: 0, t: Math.floor(Date.now() / 1000)}};
 }
-async function addFeed() {
-  const el = $("#afeed"), v = el ? el.value.trim() : ""; if (!v || A.adding) return;
-  A.adding = true; render();
-  try { const it = await mj("/v1/articles/probe?url=" + encodeURIComponent(v)); await followSource(it); A.feed = false; toast("Following " + it.title); }
-  catch (e) { toast(e.status === 404 ? "No feed was found at that address" : e.status === 400 ? "That is not a web address" : "Could not add it: " + e.message); }
-  A.adding = false; loadArticles(true); render();
+// one pasted link: the service says what it is. A post goes on the reading list, anything else is followed; the list
+// it went to is shown, and the line under the field says what happened, with an undo
+async function addLink() {
+  const v = A.lv.trim(); if (!v || (A.link && A.link.busy)) return;
+  A.link = {busy: true}; render();
+  try {
+    const r = await mj("/v1/articles/add", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify({url: v})});
+    if (r.is === "post") {
+      A.saved[r.id] = {at: Date.now(), it: r}; delete A.gone[r.id]; if (A.rl && !A.rl.some(x => x.id === r.id)) A.rl.unshift(r);
+      A.link = {ok: true, kind: "post", id: r.id, words: "Added to Reading list: \u201c" + r.title + "\u201d" + (r.pub ? " \u00b7 " + r.pub : "")}; setTab("read");
+    } else {
+      A.recent[r.id] = {at: Date.now(), it: {id: r.id, kind: r.kind, title: r.title, url: r.url, fav: r.fav || 0, t: Math.floor(Date.now() / 1000)}};
+      A.link = {ok: true, kind: "source", id: r.id, words: "Following " + r.title + ". It appears under Following on each Sticky."}; setTab("follow");
+    }
+    A.lv = ""; toast(A.link.words);
+  } catch (e) {
+    const w = e.status === 400 && /web address/.test(e.message) ? "That is not a web address" : e.status === 404 && !/post/.test(e.message) ? "No post or feed was found at that address" : e.message ? e.message.charAt(0).toUpperCase() + e.message.slice(1) : "Could not add it: the service did not answer";
+    A.link = {ok: false, words: w}; toast(w);
+  }
+  render(); loadArticles(true);
 }
+async function undoLink() {
+  const l = A.link; if (!l || !l.ok) return; A.link = null;
+  try {
+    if (l.kind === "post") { await cw("/v1/reading/" + l.id, {method: "DELETE"}); A.gone[l.id] = Date.now(); delete A.saved[l.id]; if (A.rl) A.rl = A.rl.filter(x => x.id !== l.id); }
+    else { await cw("/v1/articles/" + l.id, {method: "DELETE"}); A.recent[l.id] = {at: Date.now(), del: true}; }
+    toast("Undone");
+  } catch (e) { toast("Could not undo it: " + e.message); }
+  render(); loadArticles(true);
+}
+function setTab(t) { A.tab = t; store.atab = t; save(); }
 const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch (e) { return ""; } };
 const readMins = w => w > 0 ? Math.max(1, Math.round(w / 230)) + " min read" : "";
 function articlesView() {
   const sec = (label, meta, right = "") => `<div class="sh"><h2 class="st">${label}</h2>${meta ? `<span class="cnum2">${meta}</span>` : ""}<span class="grow"></span>${right}</div>`;
-  const search = `<label class="search">${ic("search", 15)}<input id="aq" type="search" placeholder="Search Substack" value="${esc(A.q)}" aria-label="Search Substack"></label><button class="tbtn" data-act="afeedopen" aria-expanded="${A.feed}">${ic("plus", 15)}Add a feed</button>`;
+  const search = `<label class="search">${ic("search", 15)}<input id="aq" type="search" placeholder="Search Substack" value="${esc(A.q)}" aria-label="Search Substack"></label>`;
   if (!C.on) return header("articles") + `<main class="art"><section class="mg">${sec("Articles")}<div class="empty">Articles are followed through your sync service. Open the Portal at its address to follow publications.</div></section></main>`;
-  const src = A.src || [], following = new Set(src.map(f => f.id));
-  const feed = !A.feed ? "" : `<div class="afeed"><input id="afeed" type="url" inputmode="url" placeholder="Address of a publication or of its feed" aria-label="Address of a publication or of its feed" ${A.adding ? "disabled" : ""}><button class="btn" data-act="afeedadd" ${A.adding ? "disabled" : ""}>${A.adding ? "Looking…" : "Add"}</button>
-    <p>Any Substack publication, or any RSS or Atom feed. For posts sent only to subscribers: subscribe with an inbox that turns its mail into a feed (kill-the-newsletter.com is one) and add that feed here. No password is kept.</p></div>`;
+  const src = A.src || [], following = new Set(src.map(f => f.id)), rl = A.rl || [], busy = A.link && A.link.busy, l = A.link;
+  const say = !l || l.busy ? `<p>A post\u2019s link is added to your Reading list. A publication\u2019s or a feed\u2019s link is followed. Any Substack publication, or any RSS or Atom feed. No password is kept.</p>`
+    : `<p class="said ${l.ok ? "ok" : "no"}">${ic(l.ok ? "check" : "alert", 14)}<span>${esc(l.words)}</span>${l.ok ? `<button class="tbtn" data-act="aundo">Undo</button>` : ""}</p>`;
+  const feed = `<div class="afeed${l && !l.ok && !l.busy ? " bad" : ""}"><input id="afeed" type="url" inputmode="url" placeholder="Paste a link to a post, a publication or a feed" aria-label="Paste a link to a post, a publication or a feed" value="${esc(A.lv)}" ${busy ? "disabled" : ""}><button class="btn" data-act="afeedadd" ${busy ? "disabled" : ""}>${busy ? "Looking\u2026" : "Add"}</button>${say}</div>`;
   const results = A.res == null ? "" : `<div class="cap" style="padding:14px 0 10px;border-bottom:1px solid var(--line)">${A.busy ? "Searching…" : A.res.length + (A.res.length === 1 ? " publication" : " publications") + " on Substack"}</div>`
     + (A.res.map(r => `<div class="row2"><span class="mc sq">${r.logo ? `<img alt="" loading="lazy" referrerpolicy="no-referrer" src="${esc(r.logo)}">` : ""}</span><div style="min-width:0"><div class="ti ell">${esc(r.title)}</div><div class="au ell">${esc([r.by, r.about].filter(Boolean).join(" · "))}</div></div>
         <div class="lat hs ell">${esc(hostOf(r.url))}</div><div class="end">${following.has(r.id) ? `<button class="btn fol" disabled>${ic("check", 14)}Following</button>` : `<button class="btn" data-act="afollow" data-id="${esc(r.id)}" data-kind="${esc(r.kind)}" data-url="${esc(r.url)}" data-title="${esc(r.title)}">${ic("plus", 14)}Follow</button>`}</div></div>`).join("")
-    || (A.busy ? "" : `<div class="empty">No publication matches that search. Its address can be added with “Add a feed”.</div>`));
-  const place = p => A.pos["art-" + p.p + ".txt"] || A.pos["art-" + p.p], done = x => x && x.pct >= 99;
-  const frows = src.map(f => {
-    const posts = A.posts[f.id], last = posts && posts[0], open = A.open === f.id;
-    const read = (posts || []).map(p => ({p, x: place(p)})).filter(r => r.x), fin = read.filter(r => done(r.x)).length, lastRead = read.sort((a, b) => b.x.t - a.x.t)[0];
-    const one = !posts ? "…" : !read.length ? "Not started" : [read.length - fin ? (read.length - fin) + " started" : "", fin ? fin + " finished" : ""].filter(Boolean).join(" · ");
-    const rows = !open ? "" : !posts ? `<div class="row2 lrow apr arow"><span></span><div class="au">Loading…</div></div>` : !posts.length ? `<div class="row2 lrow apr arow"><span></span><div class="au">No posts could be read from this source.</div></div>` : posts.map(p => {
-      const x = place(p), sub = [p.by, readMins(p.words), p.gate ? "Preview only" : ""].filter(Boolean).join(" · ");
-      return `<div class="row2 lrow apr arow"><span class="lk">${p.gate ? ic("lock", 14) : ""}</span><div style="min-width:0"><div class="ti ell">${esc(p.title)}</div><div class="au ell">${esc(sub)}</div></div>
-        <div class="two hs">${x ? (done(x) ? "Finished" : x.pct + "% read") + `<span>${esc(ago(x.t))} on ${esc(devName(x.dev))}</span>` : ""}</div><div class="two end dim" style="text-align:right">${esc(new Date(p.date * 1000).toLocaleDateString([], new Date(p.date * 1000).getFullYear() === new Date().getFullYear() ? {day: "numeric", month: "short"} : {day: "numeric", month: "short", year: "numeric"}))}</div>
-        ${f.kind === "feed" ? `<button class="icb" aria-label="Remove this post" title="Remove this post" data-act="apdel" data-id="${esc(f.id)}" data-p="${esc(p.p)}" data-title="${esc(p.title)}">${ic("trash", 16, "#6b665e")}</button>` : "<span></span>"}</div>`;
-    }).join("");
-    return `<div class="row2 frow afr"><button class="star${f.fav ? " on" : ""}" data-act="astar" data-id="${esc(f.id)}" data-fav="${f.fav ? 0 : 1}" aria-pressed="${!!f.fav}" aria-label="Favourite" title="${f.fav ? "A favourite" : "Make a favourite"}">${ic("star", 18)}</button>
-      <button class="atitle" data-act="aopen" data-id="${esc(f.id)}" aria-expanded="${open}"><div class="ti">${ic("right", 14)}<span class="ell">${esc(f.title)}</span></div><div class="au ell">${f.kind === "substack" ? "Substack" : "Feed"} · ${esc(hostOf(f.url))}</div></button>
-      <div class="two hs">${!posts ? "…" : last ? `<div class="ell">${esc(last.title)}</div><span>${esc(ago(last.date))}</span>` : "No posts"}</div><div class="two hs">${one}<span>${lastRead ? "Last read " + esc(ago(lastRead.x.t)) : ""}</span></div>
-      <div class="end"><button class="btn" data-act="aunfollow" data-id="${esc(f.id)}" data-title="${esc(f.title)}">Unfollow</button></div></div>${rows}`;
-  }).join("");
+    || (A.busy ? "" : `<div class="empty">No publication matches that search. Its address can be pasted above.</div>`));
+  const place = p => A.pos["art-" + p + ".txt"] || A.pos["art-" + p], done = x => x && x.pct >= 99;
+  const day = t => { const d = new Date(t * 1000); return d.toLocaleDateString([], d.getFullYear() === new Date().getFullYear() ? {day: "numeric", month: "short"} : {day: "numeric", month: "short", year: "numeric"}); };
+  const tab = A.tab || "follow", sorts = tab === "read" ? [["new", "Newest"], ["old", "Oldest"], ["unread", "Unread"], ["title", "Title"]] : [["recent", "Recent"], ["unread", "Unread"], ["title", "Title"]], cur = tab === "read" ? A.rsort : A.fsort;
+  const sortSel = `<label class="asort"><span class="s13 dim">Sort</span><select id="asort" aria-label="Sort">${sorts.map(([k, n]) => `<option value="${k}" ${k === cur ? "selected" : ""}>${n}</option>`).join("")}</select></label>`;
+  const tabs = `<div class="atabs" role="tablist"><button role="tab" data-act="atab" data-tab="read" aria-selected="${tab === "read"}" class="${tab === "read" ? "on" : ""}">Reading list<span>${A.rl ? rl.length : ""}</span></button><button role="tab" data-act="atab" data-tab="follow" aria-selected="${tab === "follow"}" class="${tab === "follow" ? "on" : ""}">Following<span>${A.src ? src.length : ""}</span></button></div>`;
   const checked = A.at ? "Checked " + ago(A.at / 1000) : "";
-  const list = `<section class="mg">${sec("Following", String(src.length), `<span class="s13 dim">${esc(checked)}</span><button class="tbtn" data-act="acheck">Check now</button>`)}
-    ${A.err ? `<div class="empty">${esc(A.err)}</div>` : !A.src ? `<div class="empty">Loading…</div>` : src.length ? `<div class="row2 frow afr hrow"><span></span><span>Publication</span><span class="hs">Latest</span><span class="hs">Reading</span><span></span></div>${frows}` : `<div class="empty">Nothing followed yet. Search Substack above, or add a feed by its address.</div>`}
-    <div class="foot">Followed publications appear in Articles on each Sticky, which keeps their posts to read offline. Starred ones come first. A post for paying subscribers has only its public preview.</div></section>`;
-  return header("articles") + `<main class="art"><section class="mg">${sec("Articles", "", search)}${feed}${results}</section>${list}</main>`;
+  const right = tab === "follow" ? `<span class="s13 dim">${esc(checked)}</span><button class="tbtn" data-act="acheck">Check now</button>${sortSel}` : sortSel;
+  let body;
+  if (tab === "read") {
+    const unread = x => !done(place(x.id)), items = rl.slice().sort((a, b) => (b.added || 0) - (a.added || 0));
+    if (A.rsort === "old") items.reverse(); else if (A.rsort === "unread") items.sort((a, b) => unread(b) - unread(a)); else if (A.rsort === "title") items.sort((a, b) => a.title.localeCompare(b.title));
+    const rows = items.map(x => {
+      const p = place(x.id), sub = [x.pub, x.gate ? "subscribers only" : readMins(x.words)].filter(Boolean).join(" \u00b7 ");
+      const reading = p ? (done(p) ? "Finished" : p.pct + "% read") + `<span>${esc(ago(p.t))} on ${esc(devName(p.dev))}</span>` : "Not started";
+      return `<div class="row2 rlr"><div style="min-width:0"><div class="ti ell">${esc(x.title)}</div><div class="au ell">${esc(sub)}</div></div><div class="two hs">${reading}</div><div class="two hs">${x.added ? esc(day(x.added)) : ""}</div>
+        <div class="end"><button class="btn" data-act="arldel" data-id="${esc(x.id)}" data-title="${esc(x.title)}">Remove</button></div></div>`;
+    }).join("");
+    body = A.err ? `<div class="empty">${esc(A.err)}</div>` : !A.rl ? `<div class="empty">Loading…</div>` : rl.length ? `<div class="row2 rlr hrow"><span>Post</span><span class="hs">Reading</span><span class="hs">Added</span><span></span></div>${rows}` : `<div class="empty">Nothing saved yet. Paste a post\u2019s link above, or share it from your phone.</div>`;
+    body += `<div class="foot">Posts in your Reading list download to each Sticky at its next check and stay there until you remove them here or on the Sticky. A post for paying subscribers has only its public preview.</div>`;
+  } else {
+    const newest = f => { const p = (A.posts[f.id] || [])[0]; return p ? p.date : 0; }, unreadOf = f => (A.posts[f.id] || []).filter(p => !place(p.p)).length;
+    const list = src.slice().sort((a, b) => (b.fav || 0) - (a.fav || 0) || (A.fsort === "title" ? a.title.localeCompare(b.title) : A.fsort === "unread" ? unreadOf(b) - unreadOf(a) || newest(b) - newest(a) : newest(b) - newest(a)) || a.title.localeCompare(b.title));
+    const frows = list.map(f => {
+      const posts = A.posts[f.id], last = posts && posts[0], open = A.open === f.id;
+      const read = (posts || []).map(p => ({p, x: place(p.p)})).filter(r => r.x), fin = read.filter(r => done(r.x)).length, lastRead = read.sort((a, b) => b.x.t - a.x.t)[0];
+      const one = !posts ? "…" : !read.length ? "Not started" : [read.length - fin ? (read.length - fin) + " started" : "", fin ? fin + " finished" : ""].filter(Boolean).join(" · ");
+      const rows = !open ? "" : !posts ? `<div class="row2 lrow apr arow"><span></span><div class="au">Loading…</div></div>` : !posts.length ? `<div class="row2 lrow apr arow"><span></span><div class="au">No posts could be read from this source.</div></div>` : posts.map(p => {
+        const x = place(p.p), sub = [p.by, readMins(p.words), p.gate ? "Preview only" : ""].filter(Boolean).join(" · ");
+        return `<div class="row2 lrow apr arow"><span class="lk">${p.gate ? ic("lock", 14) : ""}</span><div style="min-width:0"><div class="ti ell">${esc(p.title)}</div><div class="au ell">${esc(sub)}</div></div>
+          <div class="two hs">${x ? (done(x) ? "Finished" : x.pct + "% read") + `<span>${esc(ago(x.t))} on ${esc(devName(x.dev))}</span>` : ""}</div><div class="two end dim" style="text-align:right">${esc(day(p.date))}</div>
+          ${f.kind === "feed" ? `<button class="icb" aria-label="Remove this post" title="Remove this post" data-act="apdel" data-id="${esc(f.id)}" data-p="${esc(p.p)}" data-title="${esc(p.title)}">${ic("trash", 16, "#6b665e")}</button>` : "<span></span>"}</div>`;
+      }).join("");
+      return `<div class="row2 frow afr"><button class="star${f.fav ? " on" : ""}" data-act="astar" data-id="${esc(f.id)}" data-fav="${f.fav ? 0 : 1}" aria-pressed="${!!f.fav}" aria-label="Favourite" title="${f.fav ? "A favourite" : "Make a favourite"}">${ic("star", 18)}</button>
+        <button class="atitle" data-act="aopen" data-id="${esc(f.id)}" aria-expanded="${open}"><div class="ti">${ic("right", 14)}<span class="ell">${esc(f.title)}</span></div><div class="au ell">${f.kind === "substack" ? "Substack" : "Feed"} · ${esc(hostOf(f.url))}</div></button>
+        <div class="two hs">${!posts ? "…" : last ? `<div class="ell">${esc(last.title)}</div><span>${esc(ago(last.date))}</span>` : "No posts"}</div><div class="two hs">${one}<span>${lastRead ? "Last read " + esc(ago(lastRead.x.t)) : ""}</span></div>
+        <div class="end"><button class="btn" data-act="aunfollow" data-id="${esc(f.id)}" data-title="${esc(f.title)}">Unfollow</button></div></div>${rows}`;
+    }).join("");
+    body = (A.err ? `<div class="empty">${esc(A.err)}</div>` : !A.src ? `<div class="empty">Loading…</div>` : src.length ? `<div class="row2 frow afr hrow"><span></span><span>Publication</span><span class="hs">Latest</span><span class="hs">Reading</span><span></span></div>${frows}` : `<div class="empty">Nothing followed yet. Search Substack above, or paste a publication\u2019s or a feed\u2019s link.</div>`)
+      + `<div class="foot">Followed publications appear under Following on each Sticky, which keeps their posts to read offline. Starred ones come first. Unfollowing removes a publication\u2019s posts at each Sticky\u2019s next check; posts in your Reading list stay.</div>`;
+  }
+  return header("articles") + `<main class="art"><section class="mg">${sec("Articles", "", search)}${feed}${results}</section><section class="mg"><div class="sh atop">${tabs}<span class="grow"></span>${right}</div>${body}</section></main>`;
 }
 
 // ---- views
@@ -1277,8 +1335,10 @@ document.addEventListener("click", async e => {
   else if (act === "mimportopen") openImport();
   else if (act === "acheck") { A.posts = {}; loadArticles(true); }
   else if (act === "aopen") { A.open = A.open === t.dataset.id ? null : t.dataset.id; render(); }
-  else if (act === "afeedopen") { A.feed = !A.feed; render(); if (A.feed && $("#afeed")) $("#afeed").focus(); }
-  else if (act === "afeedadd") addFeed();
+  else if (act === "afeedadd") addLink();
+  else if (act === "aundo") undoLink();
+  else if (act === "atab") { setTab(t.dataset.tab); render(); }
+  else if (act === "arldel") { try { await cw("/v1/reading/" + t.dataset.id, {method: "DELETE"}); A.gone[t.dataset.id] = Date.now(); delete A.saved[t.dataset.id]; if (A.rl) A.rl = A.rl.filter(x => x.id !== t.dataset.id); toast("Removed from Reading list"); } catch (err) { toast("Could not do that: " + err.message); } render(); }
   else if (act === "afollow") { try { await followSource(t.dataset); toast("Following. It appears in Articles on each Sticky"); } catch (err) { toast("Could not follow it: " + err.message); } loadArticles(true); }
   else if (act === "astar") { const fav = +t.dataset.fav; try { await cw("/v1/articles/" + t.dataset.id, {method: "PUT", headers: {"content-type": "application/json"}, body: JSON.stringify({fav})}); A.recent[t.dataset.id] = {...(A.recent[t.dataset.id] || {}), at: Date.now(), fav}; } catch (err) { toast("Could not do that: " + err.message); } loadArticles(true); }
   else if (act === "apdel") {
@@ -1329,7 +1389,7 @@ document.addEventListener("change", e => {
   if (e.target.id === "mpick") { openImport([...e.target.files]); e.target.value = ""; }
   if (e.target.id === "msid" && S.imp) { S.imp.sid = e.target.value; render(); }
 });
-document.addEventListener("input", e => { if (e.target.id === "q") { S.query = e.target.value; render(); } else if (e.target.id === "nq") { N.q = e.target.value; render(); } else if (e.target.id === "mq") mangaSearch(e.target.value); else if (e.target.id === "aq") articleSearch(e.target.value); else if (e.target.id === "mtitle" && S.imp) S.imp.title = e.target.value; else if (e.target.classList.contains("chn") && S.imp) S.imp.items[+e.target.dataset.k].n = e.target.value.trim(); });
+document.addEventListener("input", e => { if (e.target.id === "q") { S.query = e.target.value; render(); } else if (e.target.id === "nq") { N.q = e.target.value; render(); } else if (e.target.id === "mq") mangaSearch(e.target.value); else if (e.target.id === "aq") articleSearch(e.target.value); else if (e.target.id === "afeed") { A.lv = e.target.value; if (A.link && !A.link.busy && !A.link.ok) { A.link = null; render(); } } else if (e.target.id === "mtitle" && S.imp) S.imp.title = e.target.value; else if (e.target.classList.contains("chn") && S.imp) S.imp.items[+e.target.dataset.k].n = e.target.value.trim(); });
 let drag = 0;
 document.addEventListener("dragenter", e => { e.preventDefault(); if (++drag === 1) document.body.classList.add("dragging"); });
 document.addEventListener("dragleave", e => { e.preventDefault(); if (--drag <= 0) { drag = 0; document.body.classList.remove("dragging"); } });
@@ -1339,7 +1399,8 @@ document.addEventListener("drop", e => { e.preventDefault(); drag = 0; document.
   if (C.on && cbz.length && (location.hash === "#/manga" || cbz.length === fs.length)) { if (location.hash !== "#/manga") location.hash = "#/manga"; openImport(cbz); } else openAdd(e.dataTransfer.files); });
 window.addEventListener("hashchange", () => { S.allCh = false; S.detail = null; N.edit = null; S.fmenu = null; render(); loadNotes(false); if (location.hash === "#/manga") loadManga(false); if (location.hash === "#/articles" || location.hash.startsWith("#/notes")) loadArticles(false); const m = /^#\/book\/(.+)$/.exec(location.hash); if (m) loadDetail(decodeURIComponent(m[1])); window.scrollTo(0, 0); });
 boot().then(() => { const m = /^#\/book\/(.+)$/.exec(location.hash); if (m && !S.pairFor) loadDetail(decodeURIComponent(m[1])); loadNotes(true); if (location.hash === "#/manga") loadManga(true); if (location.hash === "#/articles" || location.hash.startsWith("#/notes")) loadArticles(true); });
-document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.id === "afeed") { e.preventDefault(); addFeed(); } });
+document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.id === "afeed") { e.preventDefault(); A.lv = e.target.value; addLink(); } });
+document.addEventListener("change", e => { if (e.target.id === "asort") { if (A.tab === "read") { A.rsort = e.target.value; store.arsort = A.rsort; } else { A.fsort = e.target.value; store.afsort = A.fsort; } save(); render(); } });
 setInterval(() => { if (!S.pairFor && !S.add && !S.imp && !S.sync && N.edit === null && document.visibilityState === "visible" && (!C.on || Date.now() - C.at > 600000)) { refresh(false); loadNotes(false); } }, 30000);
 </script>
 </body>
