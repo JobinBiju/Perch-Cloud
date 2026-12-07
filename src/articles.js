@@ -10,6 +10,13 @@
 //   GET /v1/articles/<id>/post/<p>/pics    its pictures as a "PI" pack (see the README); 404 when it has none
 //   GET /v1/articles/<id>/post/<p>/avatar  its writer's picture, 48 x 48 grey ("PG", 8 bits); 404 when there is none
 //   DELETE /v1/articles/<id>/post/<p>      takes one post out of a feed's list for good (a feed's only: 400 for a Substack post)
+//   GET /v1/articles/<id>/logo             the source's own picture, 48 x 48 grey ("PG"); 404 when it has none. The list names it as logo, when known
+//   GET /v1/articles/link?url=             what a link is, storing nothing: {is: "post", id, url, title, by, pub, date, gate} or {is: "source", ...as probe}
+//   POST /v1/articles/add {url}            one link, shared or pasted: a post goes on the reading list, anything else is followed.
+//                                          {is: "post", ...its reading-list item} or {is: "source", ...its list item}; 422 for a page that is neither
+//   GET /v1/reading                        the posts saved: {items: [{id, url, title, by, pub, date, added, words, pics, gate, sub?, v?, t} | {id, del: 1, t}]}
+//   PUT /v1/reading/<id> {url}             saves the post at url, whose id this must be (a re-add after a removal); DELETE removes it
+//   GET /v1/reading/<id>/text|pics|avatar|logo   as a followed post's, and its publication's picture. id is the post's p.
 // kind is "substack" or "feed". id is ten hex digits made here from the source's address, so search and probe give
 // it and nobody else works it out. p is unique over all sources, since a device keeps a post as art-<p>.txt and its place and notes go under that name: a
 // Substack post is its number, a feed item "f" and eleven hex digits. gate 1: only the public preview can be had.
@@ -158,14 +165,35 @@ async function search(q, ctx) {
 }
 
 // ---- the sources a home follows: one key each, the facts in its metadata, so the list reads no values
-const shown = it => it.del ? {id: it.id, del: 1, t: it.t} : {id: it.id, kind: it.kind, title: it.title, url: it.url, fav: it.fav ? 1 : 0, t: it.t};   // flat, and in this order
+const shown = it => it.del ? {id: it.id, del: 1, t: it.t} : {id: it.id, kind: it.kind, title: it.title, url: it.url, fav: it.fav ? 1 : 0, t: it.t, ...(it.logo ? {logo: /\.ico(?:$|\?)/i.test(it.logo) ? it.logo : small(it.logo)} : {})};   // flat, and in this order; logo: its picture's address at list size, once it is known
+// A source's own picture: a Substack publication's logo, a feed's image or icon, else its site's icon. Found once and
+// kept in the source's metadata ("" when it has none); t is left alone, since nothing a device keeps depends on it.
+const iconOf = (html, base) => { for (const rel of ["apple-touch-icon(?:-precomposed)?", "(?:shortcut )?icon"]) { const m = new RegExp("<link\\b[^>]*\\brel\\s*=\\s*[\"']" + rel + "[\"'][^>]*>", "i").exec(html), h = m && /\bhref\s*=\s*["']([^"']+)["']/i.exec(m[0]); if (h) try { const u = publicUrl(new URL(unescape(h[1]), base).href); if (u && !/\.svg(?:$|\?)/i.test(u.pathname)) return u.href; } catch (e) {} } return ""; };   // a drawing (.svg) cannot be made into a picture here
+async function findLogo(src) {
+  if (src.kind === "substack") { const s = await substackAt(src.url); return s && /^https:\/\//.test(s.logo) ? s.logo : ""; }
+  let f = null; try { f = parseFeed((await getText(src.url, "application/atom+xml, application/rss+xml, application/xml, text/xml")).text); } catch (e) {}
+  if (f && /^https?:\/\//.test(f.logo) && publicUrl(f.logo)) return f.logo.slice(0, 600);
+  const site = (f && publicUrl(f.link)) || publicUrl(new URL(src.url).origin);
+  try { const r = await getText(site.href, "text/html", 2 << 20), u = iconOf(r.text.slice(0, 200000), r.url); if (u) return u.slice(0, 600); } catch (e) {}
+  try { const u = site.origin + "/favicon.ico", r = await get(u, "image/*", 1 << 20), b = new Uint8Array(r.bytes); if (b.length > 22 && ((b[0] === 0 && b[1] === 0 && b[2] === 1) || (b[0] === 0x89 && b[1] === 0x50))) return u; } catch (e) {}   // the icon a site keeps where browsers look for it
+  return "";
+}
+async function logoOf(env, home, id, src) {
+  if (src.logo !== undefined) return src.logo;
+  let logo = ""; try { logo = await findLogo(src); } catch (e) { if (e.status === 429) throw e; }
+  const cur = (await env.PERCH.getWithMetadata(home + ":art:" + id)).metadata;
+  if (cur && !cur.del && cur.logo === undefined) await store(env, home + ":art:" + id, "", {metadata: {...cur, logo}});
+  return logo;
+}
 const sourceOf = async (env, home, id) => { const m = (await env.PERCH.getWithMetadata(home + ":art:" + id)).metadata; return m && !m.del ? m : null; };
 async function clearSource(env, home, id) { for (const pre of [":artb:", ":artk:"]) for (const k of await keysOf(env, home + pre + id + ":")) await env.PERCH.delete(k.name); await env.PERCH.delete(home + ":artl:" + id); }
 async function sources(req, env, home, id, ctx) {
   const prefix = home + ":art:", now = Math.floor(Date.now() / 1000);
   if (!id) {
     if (req.method !== "GET") return json({error: "method"}, 405);
-    return json({items: (await keysOf(env, prefix)).filter(k => k.metadata).map(k => shown({id: k.name.slice(prefix.length), ...k.metadata})).sort((a, b) => a.id < b.id ? -1 : 1)});
+    const items = (await keysOf(env, prefix)).filter(k => k.metadata).map(k => ({id: k.name.slice(prefix.length), ...k.metadata}));
+    ctx.waitUntil(Promise.all(items.filter(it => !it.del && it.logo === undefined).slice(0, 2).map(it => logoOf(env, home, it.id, it).catch(() => {}))));   // a source followed before logos were kept is asked about, a couple a listing
+    return json({items: items.map(shown).sort((a, b) => a.id < b.id ? -1 : 1)});
   }
   if (req.method !== "PUT" && req.method !== "DELETE") return json({error: "method"}, 405);
   const cur = (await env.PERCH.getWithMetadata(prefix + id)).metadata, t = Math.max(now, cur ? cur.t + 1 : 0);   // t only grows, so every device sees the change
@@ -183,7 +211,7 @@ async function sources(req, env, home, id, ctx) {
     const url = kind === "substack" ? u.origin : u.href;
     if (await idOf(url) !== id) return json({error: "that id is not this address's; ask /v1/articles/probe for it"}, 400);
     if (!live && (await keysOf(env, prefix)).filter(k => k.metadata && !k.metadata.del).length >= MAX_SOURCES) return json({error: "too many sources"}, 409);
-    meta = {kind, url, title: live ? live.title : "", fav: live ? live.fav || 0 : 0};
+    meta = {kind, url, title: live ? live.title : "", fav: live ? live.fav || 0 : 0, ...(live && live.url === url && live.logo !== undefined ? {logo: live.logo} : {})};
   }
   if (b.title !== undefined || !meta.title) meta.title = line(b.title, 120) || meta.title || new URL(meta.url).hostname;
   if (b.fav !== undefined) meta.fav = b.fav ? 1 : 0;
@@ -289,21 +317,21 @@ async function removePost(env, home, src, id, p, ctx) {
 }
 // a post's stored text and picture places; a Substack post is fetched and converted the first time
 // one Substack post of this source, as Substack gives it
-async function substackPost(src, p) {
+async function substackPost(src, p, whole) {
   if (src.kind !== "substack" || !/^\d+$/.test(p)) throw fail(404, "no such post");
   let j; try { j = await getJson(src.url + "/api/v1/posts/by-id/" + p); } catch (e) { if (e.status === 502 && / 400$/.test(e.message)) throw fail(404, "no such post"); throw e; }
-  const post = j.post || j;   // Substack answers for any publication's post by its number: only this source's own is given
+  const post = j.post || j; if (whole) whole.publication = j.publication || {};   // Substack answers for any publication's post by its number: only this source's own is given
   const pub = j.publication || {}, host = new URL(src.url).hostname, hosts = [pub.custom_domain, pub.subdomain && pub.subdomain + ".substack.com", (() => { try { return new URL(post.canonical_url).hostname; } catch (e) { return ""; } })()].filter(Boolean).map(h => String(h).toLowerCase());
   if (!post || !post.title || String(post.id) !== p || !hosts.includes(host)) throw fail(404, "no such post");
   return post;
 }
 const faceOf = post => { const u = String((post.publishedBylines || [])[0]?.photo_url || ""); return /^https:\/\//.test(u) && u.length < 600 ? u : ""; };   // the first writer's own picture
-async function bundle(env, home, src, id, p) {
-  const key = home + ":artb:" + id + ":" + p, cur = await env.PERCH.get(key);
+const substackMade = (src, post) => { const r = made(src, {html: post.body_html || "", title: post.title, subtitle: post.subtitle, by: names(post), gate: post.audience !== "everyone", base: src.url, lang: post.language}); return {r, b: {v: VERSION, text: r.text, pics: r.pics, av: faceOf(post)}}; };
+// key: where the post's text is kept, <home>:artb:<source>:<p> for a followed source's, <home>:readb:<p> for a saved one
+async function bundle(env, key, src, p) {
+  const cur = await env.PERCH.get(key);
   if (cur) return JSON.parse(cur);
-  const post = await substackPost(src, p);
-  const r = made(src, {html: post.body_html || "", title: post.title, subtitle: post.subtitle, by: names(post), gate: post.audience !== "everyone", base: src.url, lang: post.language});
-  const b = {v: VERSION, text: r.text, pics: r.pics, av: faceOf(post)};
+  const {b} = substackMade(src, await substackPost(src, p));
   await store(env, key, JSON.stringify(b));
   return b;
 }
@@ -312,16 +340,48 @@ async function bundle(env, home, src, id, p) {
 // bottom, 0 black. Cropped square about its middle. It is made once a writer and kept at the edge, so it costs no
 // storage write; 404 when the post has no writer's picture (a feed's item, or a writer without one).
 const FACE = 48;
-async function avatar(env, home, src, id, p, ctx) {
+async function avatar(env, key, src, p, ctx) {
   let u = "";
-  if (src.kind === "substack") { const cur = await env.PERCH.get(home + ":artb:" + id + ":" + p), b = cur && JSON.parse(cur); u = b && b.av !== undefined ? b.av : faceOf(await substackPost(src, p)); }   // a post converted before pictures of writers were kept is asked about again
-  if (!u || !publicUrl(u)) return json({error: "this post has no writer's picture"}, 404);
-  const k = new Request("https://perch.cache/art/face1/" + await hex(u, 40)), hit = await caches.default.match(k).catch(() => null);
+  if (src.kind === "substack") { const cur = await env.PERCH.get(key), b = cur && JSON.parse(cur); u = b && b.av !== undefined ? b.av : faceOf(await substackPost(src, p)); }   // a post converted before pictures of writers were kept is asked about again
+  return face(env, u, ctx, "this post has no writer's picture");
+}
+// A site's .ico, which no image service here reads: its largest picture, as PNG bytes when it holds one, else as
+// FACE x FACE greys worked out from its bitmap (nearest pixel; what is transparent is paper). null when it is neither.
+function icoPicture(bytes) {
+  const b = new Uint8Array(bytes), v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  if (b.length < 22 || v.getUint16(0, true) !== 0 || v.getUint16(2, true) !== 1) return null;
+  let best = null;
+  for (let i = 0, n = Math.min(v.getUint16(4, true), 32); i < n && 22 + i * 16 <= b.length; i++) { const o = 6 + i * 16, w = b[o] || 256, size = v.getUint32(o + 8, true), at = v.getUint32(o + 12, true); if (at + size <= b.length && size > 40 && (!best || w > best.w)) best = {w, size, at}; }
+  if (!best) return null;
+  const d = b.subarray(best.at, best.at + best.size);
+  if (d[0] === 0x89 && d[1] === 0x50) return {png: d};
+  const h = new DataView(d.buffer, d.byteOffset, d.byteLength), hs = h.getUint32(0, true), w = h.getInt32(4, true), ht = Math.abs(h.getInt32(8, true)) >> 1, bpp = h.getUint16(14, true);
+  if (hs < 40 || h.getUint32(16, true) !== 0 || w < 1 || w > 256 || ht < 1 || ht > 256 || ![1, 4, 8, 24, 32].includes(bpp)) return null;
+  const pal = bpp <= 8 ? hs : 0, ncol = bpp <= 8 ? (h.getUint32(32, true) || 1 << bpp) : 0, px = hs + ncol * 4, stride = ((w * bpp + 31) >> 5) << 2, mask = px + stride * ht, mstride = ((w + 31) >> 5) << 2;
+  if (mask > d.length) return null;
+  let alpha = false; if (bpp === 32) for (let i = px + 3; i < mask; i += 4) if (d[i]) { alpha = true; break; }
+  const grey = new Uint8Array(FACE * FACE);
+  for (let y = 0; y < FACE; y++) for (let x = 0; x < FACE; x++) {
+    const sx = Math.min(w - 1, (x * w / FACE) | 0), sy = ht - 1 - Math.min(ht - 1, (y * ht / FACE) | 0), row = px + sy * stride; let r, g, bl, a = 255;
+    if (bpp >= 24) { const o = row + sx * (bpp >> 3); bl = d[o]; g = d[o + 1]; r = d[o + 2]; if (alpha) a = d[o + 3]; }
+    else { const idx = bpp === 8 ? d[row + sx] : bpp === 4 ? (d[row + (sx >> 1)] >> (sx & 1 ? 0 : 4)) & 15 : (d[row + (sx >> 3)] >> (7 - (sx & 7))) & 1, o = pal + idx * 4; bl = d[o]; g = d[o + 1]; r = d[o + 2]; }
+    if (!alpha && mask + ht * mstride <= d.length && (d[mask + sy * mstride + (sx >> 3)] >> (7 - (sx & 7))) & 1) a = 0;
+    const l = 0.299 * r + 0.587 * g + 0.114 * bl; grey[y * FACE + x] = Math.round(255 - (255 - l) * a / 255);
+  }
+  return {grey};
+}
+// a small picture (a writer's, or a source's logo) as a "PG" picture; 404 with these words when there is none
+async function face(env, u, ctx, none) {
+  none = none || "no picture";
+  if (!u || !publicUrl(u)) return json({error: none}, 404);
+  const k = new Request("https://perch.cache/art/face2/" + await hex(u, 40)), hit = await caches.default.match(k).catch(() => null);
   if (hit) return hit;
   const from = /^https:\/\/substackcdn\.com\//.test(u) ? u : "https://substackcdn.com/image/fetch/w_96,h_96,c_fill,f_jpg,q_auto:good/" + encodeURIComponent(u);   // Substack's image service crops it square first
-  let got; try { got = await get(from, "image/jpeg, image/png, image/webp, */*;q=0.5", MAX_PICTURE); } catch (e) { if (e.status === 429) throw e; return json({error: "this post has no writer's picture"}, 404); }
-  let raw; try { raw = new Uint8Array(await (await env.IMAGES.input(new Blob([got.bytes]).stream()).transform({width: FACE, height: FACE, fit: "cover", saturation: 0, background: "#ffffff"}).output({format: "rgb"})).response().arrayBuffer()); } catch (e) { return json({error: "this post has no writer's picture"}, 404); }
-  if (raw.length !== FACE * FACE * 3) return json({error: "this post has no writer's picture"}, 404);   // a picture too small to fill the square
+  let got; try { got = await get(from, "image/jpeg, image/png, image/webp, */*;q=0.5", MAX_PICTURE); } catch (e) { if (e.status === 429) throw e; try { got = from === u ? null : await get(u, "image/png, image/jpeg, image/webp, */*;q=0.5", MAX_PICTURE); } catch (e2) { got = null; } if (!got) return json({error: none}, 404); }   // what the image service will not fetch is asked for where it is
+  const ico = icoPicture(got.bytes), from2 = ico && ico.png ? ico.png : got.bytes; let raw;
+  if (ico && ico.grey) { raw = new Uint8Array(FACE * FACE * 3); for (let i = 0; i < FACE * FACE; i++) raw[i * 3] = ico.grey[i]; }
+  else try { raw = new Uint8Array(await (await env.IMAGES.input(new Blob([from2]).stream()).transform({width: FACE, height: FACE, fit: "cover", saturation: 0, background: "#ffffff"}).output({format: "rgb"})).response().arrayBuffer()); } catch (e) { return json({error: none}, 404); }
+  if (raw.length !== FACE * FACE * 3) return json({error: none}, 404);   // a picture too small to fill the square
   const out = new Uint8Array(8 + FACE * FACE); out.set([0x50, 0x47, 8, 0, FACE, 0, FACE, 0]);
   for (let i = 0, q = 0; i < FACE * FACE; i++, q += 3) out[8 + i] = raw[q];
   const res = new Response(out, {headers: {"content-type": "application/octet-stream", "content-length": String(out.byteLength), "cache-control": "public, max-age=2592000, immutable", ...CORS}});
@@ -377,10 +437,10 @@ async function pictureRoute(env, url, ctx) {
   ctx.waitUntil(caches.default.put(k, res.clone()).catch(() => {}));
   return res;
 }
-async function pack(auth, env, home, src, id, p, ctx) {
-  const key = home + ":artk:" + id + ":" + p, cur = await env.PERCH.get(key, "arrayBuffer");
+async function pack(auth, env, bkey, key, src, p, ctx) {   // bkey: the post's text; key: where its pack is kept
+  const cur = await env.PERCH.get(key, "arrayBuffer");
   if (cur) return bytesOut(cur);
-  const b = await bundle(env, home, src, id, p);
+  const b = await bundle(env, bkey, src, p);
   if (!b.pics.length) return json({error: "this post has no pictures"}, 404);
   const urls = [...new Set(b.pics.map(x => x.url))], rows = new Map(); let whole = true;
   const one = async u => {
@@ -403,27 +463,127 @@ async function pack(auth, env, home, src, id, p, ctx) {
   return bytesOut(out);
 }
 
+// ---- the reading list: single posts a home saved by their links, apart from what it follows. A saved post is named
+// by its p, the same name it has in a followed source, so a device keeps it as the same art-<p>.txt either way.
+// One key each, <home>:read:<p>, the facts in its metadata; its text <home>:readb:<p> and pack <home>:readk:<p>.
+const MAX_READING = 200;
+const pubOrigin = pub => { const u = pub && (pub.custom_domain || pub.subdomain) && publicUrl("https://" + (pub.custom_domain || pub.subdomain + ".substack.com")); return u ? u.origin : ""; };
+// The one post a link names, or null when the link is not a post's: {p, src (its publication, standing in for a source), post, logo}
+async function postAt(u) {
+  const main = /^(?:www\.)?substack\.com$/.test(u.hostname), one = main && /^\/(?:@[A-Za-z0-9_-]{1,60}|home\/post|inbox\/post)\/p-(\d{1,12})(?:\/|$)/.exec(u.pathname);
+  let n = one ? one[1] : "", origin = "";
+  if (one) {
+    let j; try { j = await getJson("https://substack.com/api/v1/posts/by-id/" + n); } catch (e) { throw fail(404, "that post was not found on Substack"); }
+    origin = pubOrigin(j.publication); if (!origin) throw fail(404, "that post's publication could not be found");
+  } else {
+    const share = u.hostname === "open.substack.com" && /^\/pub\/([a-z0-9-]{1,60})\/p\/([A-Za-z0-9_-]{1,200})(?:\/|$)/.exec(u.pathname), own = !main && u.hostname !== "open.substack.com" && /^\/p\/([A-Za-z0-9_-]{1,200})(?:\/|$)/.exec(u.pathname);
+    if (!share && !own) return null;
+    origin = share ? "https://" + share[1].toLowerCase() + ".substack.com" : u.origin;
+    let j; try { j = await getJson(origin + "/api/v1/posts/" + (share ? share[2] : own[1])); } catch (e) { if (share || /\.substack\.com$/.test(u.hostname)) throw fail(404, "that post was not found on Substack"); return null; }   // a /p/ page somewhere else is not Substack's
+    if (!j || !j.id || !j.title) return null;
+    n = String(j.id);
+  }
+  const whole = {}, post = await substackPost({kind: "substack", url: origin}, n, whole).catch(async e => {   // the publication may answer at another address than the link's
+    const o = e.status === 404 && !one ? pubOrigin((await getJson("https://substack.com/api/v1/posts/by-id/" + n).catch(() => ({}))).publication) : ""; if (!o || o === origin) throw e;
+    origin = o; return substackPost({kind: "substack", url: origin}, n, whole);
+  });
+  const pub = whole.publication || {}, home = pubOrigin(pub) || origin;
+  return {p: n, post, src: {kind: "substack", url: home, title: line(pub.name, 120) || new URL(home).hostname}, logo: /^https:\/\//.test(pub.logo_url || "") ? String(pub.logo_url).slice(0, 600) : ""};
+}
+const readShown = it => it.del ? {id: it.id, del: 1, t: it.t} : {id: it.id, url: it.url, title: it.title, by: it.by, pub: it.pub, date: it.date, added: it.added, words: it.words, pics: it.pics, gate: it.gate ? 1 : 0, ...(it.sub ? {sub: it.sub} : {}), ...(it.v ? {v: it.v} : {}), t: it.t};   // flat, and in this order
+const readSrc = m => ({kind: "substack", url: m.purl, title: m.pub});
+async function savePost(env, home, at) {   // the text first, then the entry that names it
+  const prefix = home + ":read:", now = Math.floor(Date.now() / 1000), cur = (await env.PERCH.getWithMetadata(prefix + at.p)).metadata;
+  if (cur && !cur.del) return {id: at.p, ...cur};
+  if ((await keysOf(env, prefix)).filter(k => k.metadata && !k.metadata.del).length >= MAX_READING) throw fail(409, "the reading list is full");
+  const {r, b} = substackMade(at.src, at.post), post = at.post, sub = subOf(post.subtitle, post.title);
+  await store(env, home + ":readb:" + at.p, JSON.stringify(b));
+  const meta = {url: publicUrl(post.canonical_url) ? String(post.canonical_url).slice(0, 600) : at.src.url, title: line(post.title, 160), by: line(names(post), 80), pub: at.src.title, purl: at.src.url, date: Math.floor(Date.parse(post.post_date) / 1000) || 0, added: now,
+    words: r.words, pics: r.pics.length, gate: post.audience === "everyone" ? 0 : 1, ...(sub ? {sub} : {}), ...(at.logo ? {logo: at.logo} : {}), c: VERSION, t: Math.max(now, cur ? cur.t + 1 : 0)};
+  await store(env, prefix + at.p, "", {metadata: meta});
+  return {id: at.p, ...meta};
+}
+async function reading(req, env, home, url, ctx) {
+  const p = url.pathname, prefix = home + ":read:";
+  if (p === "/v1/reading") {
+    if (req.method !== "GET") return json({error: "method"}, 405);
+    return json({items: (await keysOf(env, prefix)).filter(k => k.metadata).map(k => readShown({id: k.name.slice(prefix.length), ...k.metadata})).sort((a, b) => a.id < b.id ? -1 : 1)});
+  }
+  const m = /^\/v1\/reading\/(\d{1,12})(?:\/(text|pics|avatar|logo))?$/.exec(p);
+  if (!m) return json({error: "not found"}, 404);
+  const id = m[1], cur = (await env.PERCH.getWithMetadata(prefix + id)).metadata, live = cur && !cur.del ? cur : null;
+  if (!m[2]) {
+    if (req.method === "DELETE") {
+      if (live) { await store(env, prefix + id, "", {metadata: {del: 1, t: Math.max(Math.floor(Date.now() / 1000), cur.t + 1)}, expirationTtl: TOMB_DAYS * 86400}); ctx.waitUntil(Promise.all([env.PERCH.delete(home + ":readb:" + id), env.PERCH.delete(home + ":readk:" + id)]).catch(() => {})); }
+      return json({removed: true});
+    }
+    if (req.method !== "PUT") return json({error: "method"}, 405);
+    let b; try { b = await req.json(); } catch (e) { return json({error: "bad json"}, 400); }
+    if (live) return json({stored: true, ...readShown({id, ...live})});
+    const u = publicUrl(b && b.url); if (!u) return json({error: "a web address is required"}, 400);
+    const at = await postAt(u); if (!at) return json({error: "that address is not one post's"}, 422);
+    if (at.p !== id) return json({error: "that id is not this post's; POST its address to /v1/articles/add"}, 400);
+    return json({stored: true, ...readShown(await savePost(env, home, at))});
+  }
+  if (req.method !== "GET") return json({error: "method"}, 405);
+  if (!live) return json({error: "not on the reading list"}, 404);
+  const src = readSrc(live), bkey = home + ":readb:" + id;
+  if (m[2] === "logo") return await face(env, live.logo || "", ctx, "this post's publication has no picture");
+  if (m[2] === "avatar") return await avatar(env, bkey, src, id, ctx);
+  if (m[2] === "pics") return await pack(req.headers.get("authorization") || "Bearer " + (url.searchParams.get("k") || ""), env, bkey, home + ":readk:" + id, src, id, ctx);
+  return bytesOut(new TextEncoder().encode((await bundle(env, bkey, src, id)).text));
+}
+// What a link is, for "add this link": {is: "post", post: {...}} for one post, {is: "source", source: {...}} for
+// something to follow (a publication, a writer's profile, a feed, a site's front page that names a feed).
+async function linkAt(raw) {
+  const name = /^@([A-Za-z0-9_-]{1,60})$/.test(String(raw || "").trim()), u = name ? null : publicUrl(raw);
+  if (!name && !u) throw fail(400, "that is not a web address");
+  const at = u && await postAt(u); if (at) return {is: "post", at};
+  const source = await probe(raw);
+  // a page inside a site is an article, not the site: following the whole site for it would not be what was asked
+  if (u && source.kind === "feed" && u.pathname.replace(/\/+$/, "") && source.url !== u.href) throw fail(422, "only Substack posts can be saved for now; that page's site can be followed from its front page");
+  return {is: "source", source};
+}
+const postFacts = at => ({id: at.p, url: publicUrl(at.post.canonical_url) ? at.post.canonical_url : at.src.url, title: line(at.post.title, 160), by: line(names(at.post), 80), pub: at.src.title, date: Math.floor(Date.parse(at.post.post_date) / 1000) || 0, gate: at.post.audience === "everyone" ? 0 : 1});
+
 export async function articles(req, env, home, url, ctx) {
   const p = url.pathname;
   try {
     const owner = await env.PERCH.get("shelf:owner");   // these routes fetch and store, so they are the shelf owner's
-    if (owner && owner !== home) return p === "/v1/articles" && req.method === "GET" ? json({items: []}) : json({error: "articles belong to the home that owns this shelf"}, 403);
+    if (owner && owner !== home) return (p === "/v1/articles" || p === "/v1/reading") && req.method === "GET" ? json({items: []}) : json({error: "articles belong to the home that owns this shelf"}, 403);
+    if (p.startsWith("/v1/reading")) return await reading(req, env, home, url, ctx);
     if (p === "/v1/articles") return await sources(req, env, home, "", ctx);
+    if (p === "/v1/articles/link") {   // what a link is, storing nothing
+      if (req.method !== "GET") return json({error: "method"}, 405);
+      const l = await linkAt(url.searchParams.get("url"));
+      return json(l.is === "post" ? {is: "post", ...postFacts(l.at)} : {is: "source", ...l.source});
+    }
+    if (p === "/v1/articles/add") {   // one link, from a share sheet or pasted: a post is saved, anything else followed
+      if (req.method !== "POST") return json({error: "method"}, 405);
+      let b; try { b = await req.json(); } catch (e) { return json({error: "bad json"}, 400); }
+      const l = await linkAt(b && b.url);
+      if (l.is === "post") { const it = await savePost(env, home, l.at); return json({is: "post", ...readShown(it)}); }
+      const r = await sources(new Request("https://perch.self/v1/articles/" + l.source.id, {method: "PUT", body: JSON.stringify({kind: l.source.kind, url: l.source.url, title: l.source.title})}), env, home, l.source.id, ctx), j = await r.json();
+      if (r.status !== 200) return json(j, r.status);
+      const {stored, ...it} = j; return json({is: "source", ...it});
+    }
     if (p === "/v1/articles/search" || p === "/v1/articles/probe" || p === "/v1/articles/pic") {
       if (req.method !== "GET") return json({error: "method"}, 405);
       return p.endsWith("search") ? await search(url.searchParams.get("q"), ctx) : p.endsWith("probe") ? json(await probe(url.searchParams.get("url"))) : await pictureRoute(env, url, ctx);
     }
     let m = /^\/v1\/articles\/([0-9a-f]{10})$/.exec(p);
     if (m) return await sources(req, env, home, m[1], ctx);
-    m = /^\/v1\/articles\/([0-9a-f]{10})\/(?:posts|post\/([0-9a-f]{1,12})(?:\/(text|pics|avatar))?)$/.exec(p);
+    m = /^\/v1\/articles\/([0-9a-f]{10})\/(?:posts|logo|post\/([0-9a-f]{1,12})(?:\/(text|pics|avatar))?)$/.exec(p);
     if (!m || (m[2] && !POST.test(m[2]))) return json({error: "not found"}, 404);
     if (req.method !== (m[2] && !m[3] ? "DELETE" : "GET")) return json({error: "method"}, 405);
     const src = await sourceOf(env, home, m[1]); if (!src) return json({error: "not a source you follow"}, 404);
     if (m[2] && !m[3]) return await removePost(env, home, src, m[1], m[2], ctx);
+    if (p.endsWith("/logo")) return await face(env, await logoOf(env, home, m[1], src), ctx, "this source has no picture");
     if (!m[2]) return src.kind === "substack" ? await substackPosts(src, m[1], ctx) : await feedPosts(env, home, src, m[1], ctx);
-    if (m[3] === "avatar") return await avatar(env, home, src, m[1], m[2], ctx);
-    if (m[3] === "pics") return await pack(req.headers.get("authorization") || "Bearer " + (url.searchParams.get("k") || ""), env, home, src, m[1], m[2], ctx);   // each picture's own request carries the key this one came with
-    return bytesOut(new TextEncoder().encode((await bundle(env, home, src, m[1], m[2])).text));
+    const bkey = home + ":artb:" + m[1] + ":" + m[2];
+    if (m[3] === "avatar") return await avatar(env, bkey, src, m[2], ctx);
+    if (m[3] === "pics") return await pack(req.headers.get("authorization") || "Bearer " + (url.searchParams.get("k") || ""), env, bkey, home + ":artk:" + m[1] + ":" + m[2], src, m[2], ctx);   // each picture's own request carries the key this one came with
+    return bytesOut(new TextEncoder().encode((await bundle(env, bkey, src, m[2])).text));
   } catch (e) {
     return new Response(JSON.stringify({error: e.message || "failed"}), {status: e.status || 502, headers: {"content-type": "application/json", "cache-control": "no-store", ...(e.retry ? {"retry-after": String(e.retry)} : {}), ...CORS}});
   }

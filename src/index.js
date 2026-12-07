@@ -206,7 +206,7 @@ export default {
     const sd = /^\/v1\/shelf\/([^/]{1,64}\.txt)\/dir$/.exec(url.pathname);
     if (sd) return SHELF_NAME.test(sd[1]) ? shelfDir(req, env, home, sd[1]) : json({error: "bad name"}, 400);
     if (url.pathname.startsWith("/v1/manga")) return manga(req, env, home, url, ctx);
-    if (url.pathname.startsWith("/v1/articles")) return articles(req, env, home, url, ctx);
+    if (url.pathname.startsWith("/v1/articles") || url.pathname === "/v1/reading" || url.pathname.startsWith("/v1/reading/")) return articles(req, env, home, url, ctx);
     const sm = /^\/v1\/shelf(?:\/([^/]{1,64}))?$/.exec(url.pathname);
     if (sm) return shelf(req, env, home, sm[1]);
     const rn = /^\/v1\/dev\/([A-Za-z0-9_-]{1,32})\/name$/.exec(url.pathname);

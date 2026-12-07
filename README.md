@@ -208,6 +208,22 @@ Publications a home follows, and their posts as text a Perch reads: Substack, or
 | `GET /v1/articles/<id>/post/<p>/avatar` | its writer's picture; `404` when there is none |
 | `DELETE /v1/articles/<id>/post/<p>` | takes one post out of a feed's list for good, with its stored text and pictures: the next `posts` leaves it out, though the feed still carries it. `400` for a Substack post, whose list is Substack's own. Unfollowing a feed forgets what was removed from it |
 
+A source's own picture is `GET /v1/articles/<id>/logo`, in the writer's-picture format (48 x 48 grey): a Substack publication's logo, a feed's image, else its site's icon; `404` when it has none. Once found, the list names its address as `logo` for a browser.
+
+**One link.** `POST /v1/articles/add` with `{"url"}` is what a share sheet or a pasted link calls. A link to one Substack post (its own page, `open.substack.com/pub/<name>/p/<slug>`, `substack.com/@name/p-<n>`, `substack.com/home/post/p-<n>`) saves that post to the reading list and answers `{"is":"post", ...its item}`. A publication, a writer's profile, a feed, or a site's front page is followed and answers `{"is":"source", ...its item}`. A page inside a site that is not Substack's is neither, and gets `422`: only Substack posts can be saved so far. `GET /v1/articles/link?url=` says which a link is without storing anything (`{"is":"post","id","url","title","by","pub","date","gate"}` or `{"is":"source", ...}` as `probe`). `probe` itself is unchanged: a post's link still gives its publication.
+
+**Reading list.** Single posts saved by their links, apart from what is followed.
+
+| | |
+|---|---|
+| `GET /v1/reading` | `{"items":[{"id","url","title","by","pub","date","added","words","pics","gate","sub","v","t"}]}`, or `{"id","del":1,"t"}` for one removed; `sub` and `v` only when there is one |
+| `PUT /v1/reading/<id>` | `{"url"}` saves the post at that address, whose id it must be (so: to put back one that was removed; a new link goes to `add`) |
+| `DELETE /v1/reading/<id>` | removes it, with its stored text and pictures; remembered for 180 days |
+| `GET /v1/reading/<id>/text`, `/pics`, `/avatar` | as a followed post's |
+| `GET /v1/reading/<id>/logo` | its publication's picture; `404` when there is none |
+
+`id` is the post's `p`, so a saved post and the same post in a followed publication are one file on a device, `art-<p>.txt`, with one reading place and one set of notes; their text is the same bytes unless the followed source was renamed. `pub` is the publication's name, `added` when it was saved (epoch seconds). Up to 200. Storage: `<hash>:read:<id>` with the facts in its metadata, text `<hash>:readb:<id>`, pack `<hash>:readk:<id>`.
+
 `kind` is `substack` or `feed`. `id` is ten hex digits the service makes from the source's address, so take it from `search` or `probe`; a `PUT` whose id is not its address's is refused. Up to 64 sources. `t` only grows, as with manga, and a removal is remembered for 180 days.
 
 `p` names a post and is unique over every source, because a device keeps a post as the file `art-<p>.txt`, and its reading place and notes go under that name with the ordinary `/v1/pos/art-<p>.txt` and `/v1/notes/art-<p>.txt`: a Substack post is its number (`226821038`), a feed item is `f` and eleven hex digits. `date` is epoch seconds. `pics` is how many pictures the text refers to, at most 24, or `-1` when that is not known before the post is converted (a Substack post older than its publication's newest twenty, or one behind a paywall). `gate` 1 means only the public preview can be had: the text is that preview and closes with a line saying so. `sub`, when present, is the post's subtitle in one line of at most 200 bytes (Substack's own; for a feed, the item's summary when it is short and the item has a fuller body besides). It is only in the list: the converted text does not depend on it. `v`, when present, counts the times a feed's post was converted again by a newer converter and its bytes changed (absent means the first): a device that holds the post under another `v` fetches its text, pictures and writer's picture again, and a reading place in it may be a few lines off. `by` is never an email address: for a post that came by email (Kill the Newsletter) it is the writer the email names, or else the source's title.
