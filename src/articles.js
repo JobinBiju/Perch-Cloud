@@ -16,6 +16,7 @@
 //                                          {is: "post", ...its reading-list item} or {is: "source", ...its list item}; 422 for a page that is neither
 //   GET /v1/reading                        the posts saved: {items: [{id, url, title, by, pub, date, added, words, pics, gate, sub?, v?, t} | {id, del: 1, t}]}
 //   PUT /v1/reading/<id> {url}             saves the post at url, whose id this must be (a re-add after a removal); DELETE removes it
+//   PUT /v1/reading/<id> {src}             saves post <id> of the followed source src (a device's "keep"), a feed's post included
 //   GET /v1/reading/<id>/text|pics|avatar|logo   as a followed post's, and its publication's picture. id is the post's p.
 // kind is "substack" or "feed". id is ten hex digits made here from the source's address, so search and probe give
 // it and nobody else works it out. p is unique over all sources, since a device keeps a post as art-<p>.txt and its place and notes go under that name: a
@@ -493,15 +494,16 @@ async function postAt(u) {
   return {p: n, post, src: {kind: "substack", url: home, title: line(pub.name, 120) || new URL(home).hostname}, logo: /^https:\/\//.test(pub.logo_url || "") ? String(pub.logo_url).slice(0, 600) : ""};
 }
 const readShown = it => it.del ? {id: it.id, del: 1, t: it.t} : {id: it.id, url: it.url, title: it.title, by: it.by, pub: it.pub, date: it.date, added: it.added, words: it.words, pics: it.pics, gate: it.gate ? 1 : 0, ...(it.sub ? {sub: it.sub} : {}), ...(it.v ? {v: it.v} : {}), t: it.t};   // flat, and in this order
-const readSrc = m => ({kind: "substack", url: m.purl, title: m.pub});
+const readSrc = m => ({kind: "substack", url: m.purl, title: m.pub});   // a feed's kept post has its text stored and is never fetched again, so only a Substack post needs its source
+// at.post: a Substack post, converted here. at.kept: a followed feed's post, {b: its stored text, facts: its list entry}, copied as it is.
 async function savePost(env, home, at) {   // the text first, then the entry that names it
   const prefix = home + ":read:", now = Math.floor(Date.now() / 1000), cur = (await env.PERCH.getWithMetadata(prefix + at.p)).metadata;
   if (cur && !cur.del) return {id: at.p, ...cur};
   if ((await keysOf(env, prefix)).filter(k => k.metadata && !k.metadata.del).length >= MAX_READING) throw fail(409, "the reading list is full");
-  const {r, b} = substackMade(at.src, at.post), post = at.post, sub = subOf(post.subtitle, post.title);
+  const post = at.post, k = at.kept, {r, b} = post ? substackMade(at.src, post) : {r: {words: k.facts.words | 0, pics: k.b.pics || []}, b: k.b}, sub = post ? subOf(post.subtitle, post.title) : k.facts.sub || "";
   await store(env, home + ":readb:" + at.p, JSON.stringify({...b, lg: at.logo || ""}));
-  const meta = {url: publicUrl(post.canonical_url) && String(post.canonical_url).length <= 300 ? String(post.canonical_url) : at.src.url, title: line(post.title, 160), by: line(names(post), 80), pub: at.src.title, purl: at.src.url, date: Math.floor(Date.parse(post.post_date) / 1000) || 0, added: now,
-    words: r.words, pics: r.pics.length, gate: post.audience === "everyone" ? 0 : 1, ...(sub ? {sub} : {}), c: VERSION, t: Math.max(now, cur ? cur.t + 1 : 0)};
+  const meta = {url: post && publicUrl(post.canonical_url) && String(post.canonical_url).length <= 300 ? String(post.canonical_url) : at.src.url, title: line(post ? post.title : k.facts.title, 160), by: line(post ? names(post) : k.facts.by, 80), pub: at.src.title, purl: at.src.url, date: post ? Math.floor(Date.parse(post.post_date) / 1000) || 0 : k.facts.date | 0, added: now,
+    words: r.words, pics: r.pics.length, gate: post && post.audience !== "everyone" ? 1 : 0, ...(sub ? {sub} : {}), c: VERSION, t: Math.max(now, cur ? cur.t + 1 : 0)};
   if (!metaFits(meta)) delete meta.sub;
   while (!metaFits(meta) && meta.title.length > 20) meta.title = meta.title.slice(0, -10).trim();
   await store(env, prefix + at.p, "", {metadata: meta});
@@ -513,7 +515,7 @@ async function reading(req, env, home, url, ctx) {
     if (req.method !== "GET") return json({error: "method"}, 405);
     return json({items: (await keysOf(env, prefix)).filter(k => k.metadata).map(k => readShown({id: k.name.slice(prefix.length), ...k.metadata})).sort((a, b) => a.id < b.id ? -1 : 1)});
   }
-  const m = /^\/v1\/reading\/(\d{1,12})(?:\/(text|pics|avatar|logo))?$/.exec(p);
+  const m = /^\/v1\/reading\/(\d{1,12}|f[0-9a-f]{11})(?:\/(text|pics|avatar|logo))?$/.exec(p);
   if (!m) return json({error: "not found"}, 404);
   const id = m[1], cur = (await env.PERCH.getWithMetadata(prefix + id)).metadata, live = cur && !cur.del ? cur : null;
   if (!m[2]) {
@@ -524,6 +526,15 @@ async function reading(req, env, home, url, ctx) {
     if (req.method !== "PUT") return json({error: "method"}, 405);
     let b; try { b = await req.json(); } catch (e) { return json({error: "bad json"}, 400); }
     if (live) return json({stored: true, ...readShown({id, ...live})});
+    if (b && b.src !== undefined) {   // a post of a source that is followed, named by the source: what a device does when its reader keeps one
+      const sid = String(b.src), src = ID.test(sid) ? await sourceOf(env, home, sid) : null; if (!src) return json({error: "not a source you follow"}, 404);
+      const logo = await logoOf(env, home, sid, src).catch(() => ""), stand = {kind: src.kind, url: src.url, title: src.title};
+      if (src.kind === "substack") return json({stored: true, ...readShown(await savePost(env, home, {p: id, post: await substackPost(src, id), src: stand, logo}))});
+      const facts = JSON.parse((await env.PERCH.get(home + ":artl:" + sid)) || "[]").find(o => o.p === id && !o.x), text = facts && await env.PERCH.get(home + ":artb:" + sid + ":" + id);
+      if (!text) return json({error: "no such post"}, 404);
+      const {lg, ...kb} = JSON.parse(text);
+      return json({stored: true, ...readShown(await savePost(env, home, {p: id, kept: {b: kb, facts}, src: stand, logo}))});
+    }
     const u = publicUrl(b && b.url); if (!u) return json({error: "a web address is required"}, 400);
     const at = await postAt(u); if (!at) return json({error: "that address is not one post's"}, 422);
     if (at.p !== id) return json({error: "that id is not this post's; POST its address to /v1/articles/add"}, 400);

@@ -218,6 +218,7 @@ A source's own picture is `GET /v1/articles/<id>/logo`, in the writer's-picture 
 |---|---|
 | `GET /v1/reading` | `{"items":[{"id","url","title","by","pub","date","added","words","pics","gate","sub","v","t"}]}`, or `{"id","del":1,"t"}` for one removed; `sub` and `v` only when there is one |
 | `PUT /v1/reading/<id>` | `{"url"}` saves the post at that address, whose id it must be (so: to put back one that was removed; a new link goes to `add`) |
+| `PUT /v1/reading/<id>` with `{"src"}` | saves post `<id>` of the followed source `src`: what a device sends when its reader keeps a post. A feed's post (`f…`) is copied as it stands, and its `url` is the feed's address |
 | `DELETE /v1/reading/<id>` | removes it, with its stored text and pictures; remembered for 180 days |
 | `GET /v1/reading/<id>/text`, `/pics`, `/avatar` | as a followed post's |
 | `GET /v1/reading/<id>/logo` | its publication's picture; `404` when there is none |
