@@ -166,13 +166,18 @@ async function search(q, ctx) {
 }
 
 // ---- the sources a home follows: one key each, the facts in its metadata, so the list reads no values
-const shown = (it, logos) => it.del ? {id: it.id, del: 1, t: it.t} : {id: it.id, kind: it.kind, title: it.title, url: it.url, fav: it.fav ? 1 : 0, t: it.t, ...(logos && it.logo ? {logo: /\.ico(?:$|\?)/i.test(it.logo) ? it.logo : small(it.logo)} : {})};   // flat, and in this order; logo, only for ?logos=1 (a browser's): its picture's address at list size, once it is known
+const shown = (it, logos) => it.del ? {id: it.id, del: 1, t: it.t} : {id: it.id, kind: it.kind, title: it.title, url: it.url, fav: it.fav ? 1 : 0, t: it.t, ...(logos && it.logo && !PLAIN.test(it.logo) ? {logo: /\.ico(?:$|\?)/i.test(it.logo) ? it.logo : small(it.logo)} : {})};   // flat, and in this order; logo, only for ?logos=1 (a browser's): its picture's address at list size, once it is known
 const metaFits = m => new TextEncoder().encode(JSON.stringify(m)).length <= 1000;   // KV keeps at most 1,024 bytes of metadata
 // A source's own picture: a Substack publication's logo, a feed's image or icon, else its site's icon. Found once and
 // kept in the source's metadata ("" when it has none); t is left alone, since nothing a device keeps depends on it.
 const iconOf = (html, base) => { for (const rel of ["apple-touch-icon(?:-precomposed)?", "(?:shortcut )?icon"]) { const m = new RegExp("<link\\b[^>]*\\brel\\s*=\\s*[\"']" + rel + "[\"'][^>]*>", "i").exec(html), h = m && /\bhref\s*=\s*["']([^"']+)["']/i.exec(m[0]); if (h) try { const u = publicUrl(new URL(unescape(h[1]), base).href); if (u && !/\.svg(?:$|\?)/i.test(u.pathname)) return u.href; } catch (e) {} } return ""; };   // a drawing (.svg) cannot be made into a picture here
+const PLAIN = /img(?:%2F|\/)substack\.png/i, known = l => l !== undefined && !PLAIN.test(l);   // Substack's own mark, which it gives for a publication that has no logo: not a logo to keep
 async function findLogo(src) {
-  if (src.kind === "substack") { const s = await substackAt(src.url); return s && /^https:\/\//.test(s.logo) ? s.logo : ""; }
+  if (src.kind === "substack") {
+    const s = await substackAt(src.url); if (s && /^https:\/\//.test(s.logo) && !PLAIN.test(s.logo)) return s.logo;
+    const j = await getJson(src.url + "/api/v1/archive?sort=new&limit=1"), p = (Array.isArray(j) ? j : j.posts || [])[0];   // a publication with no logo of its own is shown by its writer's picture
+    return p ? faceOf(p) : "";
+  }
   let f = null; try { f = parseFeed((await getText(src.url, "application/atom+xml, application/rss+xml, application/xml, text/xml")).text); } catch (e) {}
   if (f && /^https?:\/\//.test(f.logo) && publicUrl(f.logo)) return f.logo.slice(0, 600);
   const site = (f && publicUrl(f.link)) || publicUrl(new URL(src.url).origin);
@@ -181,11 +186,11 @@ async function findLogo(src) {
   return "";
 }
 async function logoOf(env, home, id, src) {
-  if (src.logo !== undefined) return src.logo;
+  if (known(src.logo)) return src.logo;
   let logo = ""; try { logo = await findLogo(src); } catch (e) { if (e.status === 429) throw e; }
   const cur = (await env.PERCH.getWithMetadata(home + ":art:" + id)).metadata;
   if (logo.length > 300 || (cur && !metaFits({...cur, logo}))) logo = "";
-  if (cur && !cur.del && cur.logo === undefined) await store(env, home + ":art:" + id, "", {metadata: {...cur, logo}});
+  if (cur && !cur.del && !known(cur.logo)) await store(env, home + ":art:" + id, "", {metadata: {...cur, logo}});
   return logo;
 }
 const sourceOf = async (env, home, id) => { const m = (await env.PERCH.getWithMetadata(home + ":art:" + id)).metadata; return m && !m.del ? m : null; };
@@ -195,7 +200,7 @@ async function sources(req, env, home, id, ctx, logos) {
   if (!id) {
     if (req.method !== "GET") return json({error: "method"}, 405);
     const items = (await keysOf(env, prefix)).filter(k => k.metadata).map(k => ({id: k.name.slice(prefix.length), ...k.metadata}));
-    ctx.waitUntil(Promise.all(items.filter(it => !it.del && it.logo === undefined).slice(0, 2).map(it => logoOf(env, home, it.id, it).catch(() => {}))));   // a source followed before logos were kept is asked about, a couple a listing
+    ctx.waitUntil(Promise.all(items.filter(it => !it.del && !known(it.logo)).slice(0, 2).map(it => logoOf(env, home, it.id, it).catch(() => {}))));   // a source followed before logos were kept is asked about, a couple a listing
     return json({items: items.map(it => shown(it, logos)).sort((a, b) => a.id < b.id ? -1 : 1)});
   }
   if (req.method !== "PUT" && req.method !== "DELETE") return json({error: "method"}, 405);
@@ -214,7 +219,7 @@ async function sources(req, env, home, id, ctx, logos) {
     const url = kind === "substack" ? u.origin : u.href;
     if (await idOf(url) !== id) return json({error: "that id is not this address's; ask /v1/articles/probe for it"}, 400);
     if (!live && (await keysOf(env, prefix)).filter(k => k.metadata && !k.metadata.del).length >= MAX_SOURCES) return json({error: "too many sources"}, 409);
-    meta = {kind, url, title: live ? live.title : "", fav: live ? live.fav || 0 : 0, ...(live && live.url === url && live.logo !== undefined ? {logo: live.logo} : {})};
+    meta = {kind, url, title: live ? live.title : "", fav: live ? live.fav || 0 : 0, ...(live && live.url === url && known(live.logo) ? {logo: live.logo} : {})};
   }
   if (b.title !== undefined || !meta.title) meta.title = line(b.title, 120) || meta.title || new URL(meta.url).hostname;
   if (b.fav !== undefined) meta.fav = b.fav ? 1 : 0;
@@ -491,7 +496,7 @@ async function postAt(u) {
     origin = o; return substackPost({kind: "substack", url: origin}, n, whole);
   });
   const pub = whole.publication || {}, home = pubOrigin(pub) || origin;
-  return {p: n, post, src: {kind: "substack", url: home, title: line(pub.name, 120) || new URL(home).hostname}, logo: /^https:\/\//.test(pub.logo_url || "") ? String(pub.logo_url).slice(0, 600) : ""};
+  return {p: n, post, src: {kind: "substack", url: home, title: line(pub.name, 120) || new URL(home).hostname}, logo: /^https:\/\//.test(pub.logo_url || "") ? String(pub.logo_url).slice(0, 600) : faceOf(post)};
 }
 const listLogo = u => /\.ico(?:$|\?)/i.test(u) ? u : small(u);   // an address a browser can show at list size (the image service does not read an .ico)
 const readShown = (it, logos) => it.del ? {id: it.id, del: 1, t: it.t} : {id: it.id, url: it.url, title: it.title, by: it.by, pub: it.pub, date: it.date, added: it.added, words: it.words, pics: it.pics, gate: it.gate ? 1 : 0, ...(it.sub ? {sub: it.sub} : {}), ...(it.v ? {v: it.v} : {}), t: it.t, ...(logos && it.logo ? {logo: listLogo(it.logo)} : {})};   // flat, and in this order; logo only for ?logos=1, a browser's
