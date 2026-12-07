@@ -358,8 +358,8 @@
   .mg .week { display: flex; gap: 32px; padding: 16px 0; border-bottom: 1px solid var(--line); font-size: 14px; } .mg .week b { display: block; font-size: 22px; font-weight: 700; line-height: 30px; }
   /* articles: publications followed, and their posts */
   .mg .afr { grid-template-columns: 28px minmax(0, 1.1fr) minmax(0, 1.2fr) 150px 104px; } .mg .apr { grid-template-columns: 28px minmax(0, 1fr) 180px 90px 32px; }
-  .mc.sq { height: 28px; border-radius: 6px; } .mg .star { width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: 6px; background: none; color: #b5afa4; padding: 0; } .mg .star:hover { color: var(--text); } .mg .star.on { color: #c98a12; } .mg .star.on svg { fill: currentColor; }
-  .mg .atitle { display: block; min-width: 0; width: 100%; border: 0; background: none; padding: 0; text-align: left; font: inherit; color: inherit; } .mg .atitle .ti { display: flex; align-items: center; gap: 6px; } .mg .atitle .ti span { min-width: 0; } .mg .atitle svg { flex: none; color: var(--dim); transition: transform .15s; } .mg .atitle[aria-expanded="true"] svg { transform: rotate(90deg); }
+  .mc.sq { height: 28px; border-radius: 6px; } .mc.lg { display: grid; place-items: center; font-size: 13px; font-weight: 600; line-height: 1; color: var(--dim); text-transform: uppercase; } .mc.lg img { background: var(--bg); } .mg .rlp { display: flex; align-items: center; gap: 12px; min-width: 0; } .mg .star { width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: 6px; background: none; color: #b5afa4; padding: 0; } .mg .star:hover { color: var(--text); } .mg .star.on { color: #c98a12; } .mg .star.on svg { fill: currentColor; }
+  .mg .atitle { display: flex; align-items: center; gap: 12px; min-width: 0; width: 100%; border: 0; background: none; padding: 0; text-align: left; font: inherit; color: inherit; } .mg .atitle .ti { display: flex; align-items: center; gap: 6px; } .mg .atitle .ti span { min-width: 0; } .mg .atitle svg { flex: none; color: var(--dim); transition: transform .15s; } .mg .atitle[aria-expanded="true"] svg { transform: rotate(90deg); }
   .mg .arow { min-height: 52px; } .mg .arow .ti { font-size: 15px; line-height: 20px; } .mg .arow .au { font-style: normal; font-size: 13px; font-family: inherit; } .mg .arow .lk { display: grid; place-items: center; color: var(--dim); }
   .mg .atop { padding: 0 0 14px; border-bottom: 1px solid var(--line); gap: 14px; flex-wrap: wrap; }
   .atabs { display: flex; padding: 4px; border-radius: 22px; background: var(--off); } .atabs button { height: 36px; padding: 0 16px; border: 0; border-radius: 18px; background: none; display: inline-flex; align-items: center; gap: 6px; font: inherit; font-weight: 600; color: var(--dim); } .atabs button span { font-size: 13px; font-weight: 400; } .atabs button.on { background: var(--card); box-shadow: 0 1px 2px rgba(29,27,24,.12); color: var(--text); }
@@ -775,7 +775,7 @@ const A = {src: null, q: "", res: null, busy: false, posts: {}, pos: {}, err: ""
 async function loadArticles(force) {
   if (!C.on || (!force && A.src && Date.now() - A.at < 60000)) return;
   try {
-    const j = await mj("/v1/articles"), byId = {}; for (const it of j.items) byId[it.id] = it;
+    const j = await mj("/v1/articles?logos=1"), byId = {}; for (const it of j.items) byId[it.id] = it;
     for (const [id, r] of Object.entries(A.recent)) {   // until the list shows this page's own change, the change stands
       const cur = byId[id], caught = r.del ? !cur || cur.del : cur && !cur.del && (r.fav === undefined || (cur.fav || 0) === r.fav);
       const base = cur && !cur.del ? cur : r.it;   // a star set on a source the list does not show yet has its follow to stand on
@@ -784,7 +784,7 @@ async function loadArticles(force) {
     A.src = Object.values(byId).filter(x => !x.del).sort((a, b) => (b.fav || 0) - (a.fav || 0) || a.title.localeCompare(b.title)); A.at = Date.now(); A.err = "";
     try { A.pos = await mj("/v1/pos"); } catch (e) {}   // a post's reading place is kept as "art-<p>.txt", the file a Sticky keeps it in
     try {   // the reading list: posts saved by their links (a service without one yet answers 404)
-      const r = (await mj("/v1/reading")).items.filter(x => !x.del && !(Date.now() - A.gone[x.id] < 90000)), ids = new Set(r.map(x => x.id));
+      const r = (await mj("/v1/reading?logos=1")).items.filter(x => !x.del && !(Date.now() - A.gone[x.id] < 90000)), ids = new Set(r.map(x => x.id));
       for (const [id, x] of Object.entries(A.saved)) { if (ids.has(id) || Date.now() - x.at > 90000) delete A.saved[id]; else r.push(x.it); }
       A.rl = r;
     } catch (e) { A.rl = A.rl || []; }
@@ -859,6 +859,9 @@ function articlesView() {
   const tabs = `<div class="atabs" role="tablist"><button role="tab" data-act="atab" data-tab="read" aria-selected="${tab === "read"}" class="${tab === "read" ? "on" : ""}">Reading list<span>${A.rl ? rl.length : ""}</span></button><button role="tab" data-act="atab" data-tab="follow" aria-selected="${tab === "follow"}" class="${tab === "follow" ? "on" : ""}">Following<span>${A.src ? src.length : ""}</span></button></div>`;
   const checked = A.at ? "Checked " + ago(A.at / 1000) : "";
   const right = tab === "follow" ? `<span class="s13 dim">${esc(checked)}</span><button class="tbtn" data-act="acheck">Check now</button>${sortSel}` : sortSel;
+  // a source's own picture, over its initial: the letter shows when it has none or the picture does not load
+  const logo = (u, name) => `<span class="mc sq lg">${esc((String(name || "").trim()[0] || ""))}${u ? `<img alt="" loading="lazy" referrerpolicy="no-referrer" src="${esc(u)}" onerror="this.remove()">` : ""}</span>`;
+  const pubLogo = x => { const h = hostOf(x.url), f = h && src.find(f => hostOf(f.url) === h); return f ? f.logo : ""; };   // a saved post with no picture of its own borrows its publication's, when that is followed
   let body;
   if (tab === "read") {
     const unread = x => !done(place(x.id)), items = rl.slice().sort((a, b) => (b.added || 0) - (a.added || 0));
@@ -866,7 +869,7 @@ function articlesView() {
     const rows = items.map(x => {
       const p = place(x.id), sub = [x.pub, x.gate ? "subscribers only" : readMins(x.words)].filter(Boolean).join(" \u00b7 ");
       const reading = p ? (done(p) ? "Finished" : p.pct + "% read") + `<span>${esc(ago(p.t))} on ${esc(devName(p.dev))}</span>` : "Not started";
-      return `<div class="row2 rlr"><div style="min-width:0"><div class="ti ell">${esc(x.title)}</div><div class="au ell">${esc(sub)}</div></div><div class="two hs">${reading}</div><div class="two hs">${x.added ? esc(day(x.added)) : ""}</div>
+      return `<div class="row2 rlr"><div class="rlp">${logo(x.logo || pubLogo(x), x.pub || x.title)}<div style="min-width:0"><div class="ti ell">${esc(x.title)}</div><div class="au ell">${esc(sub)}</div></div></div><div class="two hs">${reading}</div><div class="two hs">${x.added ? esc(day(x.added)) : ""}</div>
         <div class="end"><button class="btn" data-act="arldel" data-id="${esc(x.id)}" data-title="${esc(x.title)}">Remove</button></div></div>`;
     }).join("");
     body = A.err ? `<div class="empty">${esc(A.err)}</div>` : !A.rl ? `<div class="empty">Loading…</div>` : rl.length ? `<div class="row2 rlr hrow"><span>Post</span><span class="hs">Reading</span><span class="hs">Added</span><span></span></div>${rows}` : `<div class="empty">Nothing saved yet. Paste a post\u2019s link above, or share it from your phone.</div>`;
@@ -885,7 +888,7 @@ function articlesView() {
           ${f.kind === "feed" ? `<button class="icb" aria-label="Remove this post" title="Remove this post" data-act="apdel" data-id="${esc(f.id)}" data-p="${esc(p.p)}" data-title="${esc(p.title)}">${ic("trash", 16, "#6b665e")}</button>` : "<span></span>"}</div>`;
       }).join("");
       return `<div class="row2 frow afr"><button class="star${f.fav ? " on" : ""}" data-act="astar" data-id="${esc(f.id)}" data-fav="${f.fav ? 0 : 1}" aria-pressed="${!!f.fav}" aria-label="Favourite" title="${f.fav ? "A favourite" : "Make a favourite"}">${ic("star", 18)}</button>
-        <button class="atitle" data-act="aopen" data-id="${esc(f.id)}" aria-expanded="${open}"><div class="ti">${ic("right", 14)}<span class="ell">${esc(f.title)}</span></div><div class="au ell">${f.kind === "substack" ? "Substack" : "Feed"} · ${esc(hostOf(f.url))}</div></button>
+        <button class="atitle" data-act="aopen" data-id="${esc(f.id)}" aria-expanded="${open}">${logo(f.logo, f.title)}<div style="min-width:0;flex:1"><div class="ti">${ic("right", 14)}<span class="ell">${esc(f.title)}</span></div><div class="au ell">${f.kind === "substack" ? "Substack" : "Feed"} · ${esc(hostOf(f.url))}</div></div></button>
         <div class="two hs">${!posts ? "…" : last ? `<div class="ell">${esc(last.title)}</div><span>${esc(ago(last.date))}</span>` : "No posts"}</div><div class="two hs">${one}<span>${lastRead ? "Last read " + esc(ago(lastRead.x.t)) : ""}</span></div>
         <div class="end"><button class="btn" data-act="aunfollow" data-id="${esc(f.id)}" data-title="${esc(f.title)}">Unfollow</button></div></div>${rows}`;
     }).join("");

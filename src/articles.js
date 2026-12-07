@@ -493,7 +493,8 @@ async function postAt(u) {
   const pub = whole.publication || {}, home = pubOrigin(pub) || origin;
   return {p: n, post, src: {kind: "substack", url: home, title: line(pub.name, 120) || new URL(home).hostname}, logo: /^https:\/\//.test(pub.logo_url || "") ? String(pub.logo_url).slice(0, 600) : ""};
 }
-const readShown = it => it.del ? {id: it.id, del: 1, t: it.t} : {id: it.id, url: it.url, title: it.title, by: it.by, pub: it.pub, date: it.date, added: it.added, words: it.words, pics: it.pics, gate: it.gate ? 1 : 0, ...(it.sub ? {sub: it.sub} : {}), ...(it.v ? {v: it.v} : {}), t: it.t};   // flat, and in this order
+const listLogo = u => /\.ico(?:$|\?)/i.test(u) ? u : small(u);   // an address a browser can show at list size (the image service does not read an .ico)
+const readShown = (it, logos) => it.del ? {id: it.id, del: 1, t: it.t} : {id: it.id, url: it.url, title: it.title, by: it.by, pub: it.pub, date: it.date, added: it.added, words: it.words, pics: it.pics, gate: it.gate ? 1 : 0, ...(it.sub ? {sub: it.sub} : {}), ...(it.v ? {v: it.v} : {}), t: it.t, ...(logos && it.logo ? {logo: listLogo(it.logo)} : {})};   // flat, and in this order; logo only for ?logos=1, a browser's
 const readSrc = m => ({kind: "substack", url: m.purl, title: m.pub});   // a feed's kept post has its text stored and is never fetched again, so only a Substack post needs its source
 // at.post: a Substack post, converted here. at.kept: a followed feed's post, {b: its stored text, facts: its list entry}, copied as it is.
 async function savePost(env, home, at) {   // the text first, then the entry that names it
@@ -504,6 +505,8 @@ async function savePost(env, home, at) {   // the text first, then the entry tha
   await store(env, home + ":readb:" + at.p, JSON.stringify({...b, lg: at.logo || ""}));
   const meta = {url: post && publicUrl(post.canonical_url) && String(post.canonical_url).length <= 300 ? String(post.canonical_url) : at.src.url, title: line(post ? post.title : k.facts.title, 160), by: line(post ? names(post) : k.facts.by, 80), pub: at.src.title, purl: at.src.url, date: post ? Math.floor(Date.parse(post.post_date) / 1000) || 0 : k.facts.date | 0, added: now,
     words: r.words, pics: r.pics.length, gate: post && post.audience !== "everyone" ? 1 : 0, ...(sub ? {sub} : {}), c: VERSION, t: Math.max(now, cur ? cur.t + 1 : 0)};
+  if (at.logo && at.logo.length <= 300 && metaFits({...meta, logo: at.logo})) meta.logo = at.logo;   // its publication's picture, for a browser's list; the device's comes from the stored text's "lg"
+  if (!metaFits(meta)) delete meta.logo;
   if (!metaFits(meta)) delete meta.sub;
   while (!metaFits(meta) && meta.title.length > 20) meta.title = meta.title.slice(0, -10).trim();
   await store(env, prefix + at.p, "", {metadata: meta});
@@ -513,7 +516,8 @@ async function reading(req, env, home, url, ctx) {
   const p = url.pathname, prefix = home + ":read:";
   if (p === "/v1/reading") {
     if (req.method !== "GET") return json({error: "method"}, 405);
-    return json({items: (await keysOf(env, prefix)).filter(k => k.metadata).map(k => readShown({id: k.name.slice(prefix.length), ...k.metadata})).sort((a, b) => a.id < b.id ? -1 : 1)});
+    const logos = url.searchParams.get("logos") === "1";
+    return json({items: (await keysOf(env, prefix)).filter(k => k.metadata).map(k => readShown({id: k.name.slice(prefix.length), ...k.metadata}, logos)).sort((a, b) => a.id < b.id ? -1 : 1)});
   }
   const m = /^\/v1\/reading\/(\d{1,12}|f[0-9a-f]{11})(?:\/(text|pics|avatar|logo))?$/.exec(p);
   if (!m) return json({error: "not found"}, 404);
