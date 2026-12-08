@@ -119,21 +119,22 @@ function beehiivAt(html, at) {
   for (const m of html.matchAll(/\bhref\s*=\s*["'](https?:\/\/[^"'\/?#]+)?\/p\/([A-Za-z0-9_-]{1,200})\/?["'?#]/g)) { if (m[1] && m[1].toLowerCase() !== o.origin) continue; if (!seen.has(m[2])) { seen.add(m[2]); links.push(o.origin + "/p/" + m[2]); } if (links.length >= 60) break; }
   return {origin: o.origin, title: metaOf(html, "og:site_name"), links, lang: (/<html\b[^>]*\blang\s*=\s*["']([^"']+)/i.exec(html)?.[1] || "en").toLowerCase()};
 }
-// one post's page as a feed's item; null for a page that is not a beehiiv post, or one with nothing to read
+// one post's page as a feed's item. null: a beehiiv page that is not a post, or a post with nothing that can be read,
+// which asking again would not change. undefined: not beehiiv's page at all (a check, an error page), which it might.
 function beehiivPost(html, at) {
-  const pub = beehiivAt(html, at); if (!pub) return null;
+  const pub = beehiivAt(html, at); if (!pub) return undefined;
   let a = null; for (const m of html.matchAll(/<script\b[^>]*\btype\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) { try { const j = JSON.parse(m[1]); if (j && /Article|Posting/.test(String(j["@type"]))) { a = j; break; } } catch (e) {} }
-  const s = /<div\b[^>]*\bid\s*=\s*["']content-blocks["'][^>]*>/i.exec(html); if (!a || !s) return null;
-  const re = /<(\/?)div\b[^>]*>/gi; re.lastIndex = s.index; let n = 0, end = -1, t;
-  while ((t = re.exec(html))) { n += t[1] ? -1 : 1; if (!n) { end = re.lastIndex; break; } }
-  if (end < 0) return null;
+  if (!a) return null;
+  const gate = a.isAccessibleForFree === false ? 1 : 0, s = /<div\b[^>]*\bid\s*=\s*["']content-blocks["'][^>]*>/i.exec(html);
+  const re = /<(\/?)div\b[^>]*>/gi; re.lastIndex = s ? s.index : 0; let n = 0, end = -1, t;
+  while (s && (t = re.exec(html))) { n += t[1] ? -1 : 1; if (!n) { end = re.lastIndex; break; } }
+  if (end < 0 && !gate) return null;   // a subscribers' post may show nothing at all: it is listed, with the note that says so
   let slug = null; try { slug = /^\/p\/([A-Za-z0-9_-]{1,200})\/?$/.exec(new URL(String(a.url || ""), at).pathname) || /^\/p\/([A-Za-z0-9_-]{1,200})\/?$/.exec(new URL(at).pathname); } catch (e) {}
   if (!slug) return null;
-  const body = html.slice(s.index, end).replace(/<(style|script)\b[\s\S]*?<\/\1>/gi, ""), gate = a.isAccessibleForFree === false ? 1 : 0, who = [].concat(a.author || []).map(x => x && x.name).filter(Boolean).join(", "), when = Date.parse(a.datePublished) / 1000;
+  const body = end < 0 ? "" : html.slice(s.index, end).replace(/<(style|script)\b[\s\S]*?<\/\1>/gi, ""), who = [].concat(a.author || []).map(x => x && x.name).filter(Boolean).join(", "), when = Date.parse(a.datePublished) / 1000;
   if (!gate && !body.replace(/<[^>]+>/g, "").trim() && !/<img\b/i.test(body)) return null;
   const link = pub.origin + "/p/" + slug[1], logo = String(a.publisher?.logo?.url || "");
   return {guid: link, link, title: String(a.headline || metaOf(html, "og:title") || ""), date: when > 0 ? Math.floor(when) : 0, by: who, html: body, sum: String(a.description || ""), sub: String(a.description || ""), gate, lang: pub.lang, drop: t => /^log\s?in or subscribe to participate\.?$/i.test(t),   // what a poll says to a reader who is not signed in
-   
     pub: {origin: pub.origin, title: String(a.publisher?.name || pub.title || ""), logo: /^https:\/\//.test(logo) && logo.length <= 300 ? logo : ""}};
 }
 const beehiivRead = async link => { const r = await getText(link, "text/html"); return beehiivPost(r.text, r.url); };
@@ -341,7 +342,7 @@ async function feedPosts(env, home, src, id, ctx) {
       if (was !== undefined) continue;
       work++; have.set(p, null);
       let full = null, never = false;
-      try { full = await beehiivRead(it.link); never = !full; } catch (e) { if (e.status === 429) break; never = e.status === 404; }   // a busy site is left alone until the next listing
+      try { full = await beehiivRead(it.link); never = full === null; } catch (e) { if (e.status === 429) break; never = e.status === 404; }   // a busy site is left alone until the next listing
       if (never) { lost.push({p, x: 1, t: Math.floor(Date.now() / 1000)}); continue; }   // a page that is not a post is not asked for again
       if (!full) continue;
       Object.assign(it, full, {guid: it.guid, link: it.link});
