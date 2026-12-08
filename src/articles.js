@@ -146,7 +146,8 @@ async function probe(raw) {
   if (f.substack) { const o = publicUrl(f.link); const s = o && await substackAt(o.origin); if (s) return s; }
   return {id: await idOf(at), kind: "feed", title: line(f.title, 120) || new URL(at).hostname, url: at, by: line(f.by, 80), about: line(f.about, 200), logo: /^https?:/.test(f.logo) ? f.logo.slice(0, 600) : ""};
 }
-const small = u => { u = String(u || ""); return !/^https:\/\//.test(u) || u.length > 400 ? "" : /^https:\/\/substackcdn\.com\//.test(u) ? u : "https://substackcdn.com/image/fetch/w_96,c_limit,f_auto,q_auto:good/" + encodeURIComponent(u); };   // a logo at the size a list shows it, from Substack's image service
+const ONSUBSTACK = /^https:\/\/(?:substack-post-media|bucketeer-[\w-]+)\.s3\.amazonaws\.com\//;   // Substack's own storage: the only pictures its image service will fetch (it answers 404 for any other site's)
+const small = u => { u = String(u || ""); return !/^https:\/\//.test(u) || u.length > 400 ? "" : ONSUBSTACK.test(u) ? "https://substackcdn.com/image/fetch/w_96,c_limit,f_auto,q_auto:good/" + encodeURIComponent(u) : u; };   // a logo at the size a list shows it: Substack's, from its image service; any other site's (and one already on substackcdn), as it is
 // Substack's own search for publications answers nothing, so this goes by its search for writers and lists what they publish
 async function search(q, ctx) {
   q = String(q || "").trim().slice(0, 100); if (!q) return json({items: []});
