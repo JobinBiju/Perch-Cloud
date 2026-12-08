@@ -194,7 +194,7 @@ MangaDex asks every client for an honest `User-Agent`. It is `PerchSync/1`; set 
 
 ### Articles
 
-Publications a home follows, and their posts as text a Perch reads: Substack, or any RSS or Atom feed. A device cannot parse a web page and a browser may not ask Substack, so both go through here. These routes fetch from other sites and store what they make, so they belong to the home that owns the shelf; another key gets an empty list and `403` for the rest.
+Publications a home follows, and their posts as text a Perch reads: Substack, or any RSS or Atom feed. A beehiiv publication that has no feed (a feed there is its writer's choice) is followed by its front page: it is kept as a `feed` source whose address is that page, its newest posts are the ones the page lists, and each post's own page is read once, a few a listing. A beehiiv post's link is saved to the reading list like a Substack post's. A device cannot parse a web page and a browser may not ask Substack, so both go through here. These routes fetch from other sites and store what they make, so they belong to the home that owns the shelf; another key gets an empty list and `403` for the rest.
 
 | | |
 |---|---|

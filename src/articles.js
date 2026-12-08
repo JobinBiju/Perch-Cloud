@@ -1,4 +1,4 @@
-// Articles: publications a home follows (Substack, or any RSS or Atom feed), and their posts as text a Perch reads.
+// Articles: publications a home follows (Substack, any RSS or Atom feed, or a beehiiv publication that has no feed), and their posts as text a Perch reads.
 // A device cannot parse a web page and a browser cannot ask Substack (no CORS), so it all goes through here.
 //   GET /v1/articles                       the sources followed: {items: [{id, kind, title, url, fav, t} | {id, del: 1, t}]}
 //   PUT /v1/articles/<id>  {kind, url, title, fav}   follow, or change (just {fav} stars one); DELETE unfollows
@@ -104,6 +104,40 @@ function parseFeed(xml) {
   return feed;
 }
 
+// ---- beehiiv: a publication there has a feed only if its writer turned one on, so one without is followed by its
+// front page, which lists its newest posts; each post's own page is then read once. It is kept as a "feed" source
+// (its address the front page's), so everything a feed's posts can do, its posts can.
+const BEEHIIV = /media\.beehiiv\.com\/[^"'\s]*uploads\/publication\//;   // a publication's own pictures: what marks a page as beehiiv's on a domain of its own
+const metaOf = (html, name) => { const m = new RegExp("<meta\\b[^>]*\\b(?:property|name)\\s*=\\s*[\"']" + name + "[\"'][^>]*>", "i").exec(html), c = m && /\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(m[0]); return c ? unescape(c[1] ?? c[2]) : ""; };
+// the publication a page belongs to, {origin, title, links: its posts' addresses in the page's order}; null for a page that is not beehiiv's
+function beehiivAt(html, at) {
+  let host; try { host = new URL(at).hostname; } catch (e) { return null; }
+  if (!/\.beehiiv\.com$/.test(host) && !BEEHIIV.test(html)) return null;
+  const canon = /<link\b[^>]*\brel\s*=\s*["']canonical["'][^>]*>/i.exec(html), ch = canon && /\bhref\s*=\s*["']([^"']+)["']/i.exec(canon[0]);
+  const o = publicUrl(ch ? unescape(ch[1]) : metaOf(html, "og:url")) || publicUrl(at); if (!o) return null;   // the address the page gives itself: the one typed may only lead to it
+  const links = [], seen = new Set();
+  for (const m of html.matchAll(/\bhref\s*=\s*["'](https?:\/\/[^"'\/?#]+)?\/p\/([A-Za-z0-9_-]{1,200})\/?["'?#]/g)) { if (m[1] && m[1].toLowerCase() !== o.origin) continue; if (!seen.has(m[2])) { seen.add(m[2]); links.push(o.origin + "/p/" + m[2]); } if (links.length >= 60) break; }
+  return {origin: o.origin, title: metaOf(html, "og:site_name"), links, lang: (/<html\b[^>]*\blang\s*=\s*["']([^"']+)/i.exec(html)?.[1] || "en").toLowerCase()};
+}
+// one post's page as a feed's item; null for a page that is not a beehiiv post, or one with nothing to read
+function beehiivPost(html, at) {
+  const pub = beehiivAt(html, at); if (!pub) return null;
+  let a = null; for (const m of html.matchAll(/<script\b[^>]*\btype\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) { try { const j = JSON.parse(m[1]); if (j && /Article|Posting/.test(String(j["@type"]))) { a = j; break; } } catch (e) {} }
+  const s = /<div\b[^>]*\bid\s*=\s*["']content-blocks["'][^>]*>/i.exec(html); if (!a || !s) return null;
+  const re = /<(\/?)div\b[^>]*>/gi; re.lastIndex = s.index; let n = 0, end = -1, t;
+  while ((t = re.exec(html))) { n += t[1] ? -1 : 1; if (!n) { end = re.lastIndex; break; } }
+  if (end < 0) return null;
+  let slug = null; try { slug = /^\/p\/([A-Za-z0-9_-]{1,200})\/?$/.exec(new URL(String(a.url || ""), at).pathname) || /^\/p\/([A-Za-z0-9_-]{1,200})\/?$/.exec(new URL(at).pathname); } catch (e) {}
+  if (!slug) return null;
+  const body = html.slice(s.index, end).replace(/<(style|script)\b[\s\S]*?<\/\1>/gi, ""), gate = a.isAccessibleForFree === false ? 1 : 0, who = [].concat(a.author || []).map(x => x && x.name).filter(Boolean).join(", "), when = Date.parse(a.datePublished) / 1000;
+  if (!gate && !body.replace(/<[^>]+>/g, "").trim() && !/<img\b/i.test(body)) return null;
+  const link = pub.origin + "/p/" + slug[1], logo = String(a.publisher?.logo?.url || "");
+  return {guid: link, link, title: String(a.headline || metaOf(html, "og:title") || ""), date: when > 0 ? Math.floor(when) : 0, by: who, html: body, sum: String(a.description || ""), sub: String(a.description || ""), gate, lang: pub.lang, drop: t => /^log\s?in or subscribe to participate\.?$/i.test(t),   // what a poll says to a reader who is not signed in
+   
+    pub: {origin: pub.origin, title: String(a.publisher?.name || pub.title || ""), logo: /^https:\/\//.test(logo) && logo.length <= 300 ? logo : ""}};
+}
+const beehiivRead = async link => { const r = await getText(link, "text/html"); return beehiivPost(r.text, r.url); };
+
 // ---- what is at an address: a Substack publication, a feed, or a page that names its feed
 async function substackAt(origin) {   // the publication at this origin, or null
   let f; try { f = parseFeed((await getText(origin + "/feed", "application/rss+xml, application/xml, text/xml")).text); } catch (e) { return null; }
@@ -139,7 +173,12 @@ async function probe(raw) {
   if (!f) {   // a page: the feed it names
     const m = /<link\b[^>]*\btype\s*=\s*["']application\/(?:rss|atom)\+xml["'][^>]*>/i.exec(r.text), href = m && /\bhref\s*=\s*["']([^"']+)["']/i.exec(m[0]);
     const next = href && publicUrl(new URL(unescape(href[1]), r.url).href);
-    if (!next) throw fail(404, "no feed was found at that address");
+    if (!next) {   // a beehiiv publication with no feed is followed by its front page
+      const b = beehiivAt(r.text, r.url);
+      if (!b || !b.links.length && !/\.beehiiv\.com$/.test(new URL(b.origin).hostname)) throw fail(404, "no feed was found at that address");
+      const url = b.origin + "/", front = new URL(r.url).pathname === "/";
+      return {id: await idOf(url), kind: "feed", title: line(b.title, 120) || new URL(url).hostname, url, by: "", about: front ? line(metaOf(r.text, "description"), 200) : "", logo: iconOf(r.text.slice(0, 200000), r.url).slice(0, 600)};
+    }
     r = await getText(next.href, "application/atom+xml, application/rss+xml, application/xml, text/xml"); f = parseFeed(r.text); at = next.href;
     if (!f) throw fail(404, "no feed was found at that address");
   }
@@ -279,17 +318,38 @@ const mailStop = t => /^(?:Like|Comment|Restack)(?:\s+(?:Like|Comment|Restack|Sh
 const feedItem = (src, f, it) => {
   const addr = ADDRESS.test(String(it.by || "").trim().replace(/^.*<([^<>]+)>$/, "$1")), whole = mailBody(it.html), mail = mailPost(whole), fwd = GMAIL.test(whole); GMAIL.lastIndex = 0;
   const by = line(mail && mail.by ? mail.by : addr ? "" : it.by, 80), title = (mail && mail.title) || unescape(it.title).replace(fwd ? /^\s*(?:fwd?|fw)\s*:\s*/i : /^$/, "") || "Untitled";
-  const r = made(src, {html: mail ? mail.body : whole.replace(GMAIL, ""), title, subtitle: mail ? mail.sub : "", stop: mail ? mailStop : null, drop: mail ? mailDrop : null, by: by === src.title ? "" : by, base: publicUrl(it.link) ? it.link : src.url, lang: f.lang});
+  const r = made(src, {html: mail ? mail.body : whole.replace(GMAIL, ""), title, subtitle: mail ? mail.sub : it.sub || "", gate: it.gate, stop: mail ? mailStop : null, drop: mail ? mailDrop : it.drop || null, by: by === src.title ? "" : by, base: publicUrl(it.link) ? it.link : src.url, lang: f.lang});
   const sub = short(it.sum, title) || (mail ? subOf(mail.sub, title) : "");
-  return {r, facts: {title: line(title, 160) || "Untitled", by: by || (addr ? src.title : ""), date: it.date || Math.floor(Date.now() / 1000), words: r.words, pics: r.pics.length, gate: 0, ...(sub ? {sub} : {})}};
+  return {r, facts: {title: line(title, 160) || "Untitled", by: by || (addr ? src.title : ""), date: it.date || Math.floor(Date.now() / 1000), words: r.words, pics: r.pics.length, gate: it.gate ? 1 : 0, ...(sub ? {sub} : {})}};
 };
 async function feedPosts(env, home, src, id, ctx) {
   const key = home + ":artl:" + id, old = JSON.parse((await env.PERCH.get(key)) || "[]"), have = new Map(old.map(o => [o.p, o]));
-  let f = null; try { f = parseFeed((await getText(src.url, "application/atom+xml, application/rss+xml, application/xml, text/xml")).text); } catch (e) { if (!old.length) throw e; }
-  const fresh = []; let work = 0, redone = false;
+  // a beehiiv front page's list of posts is kept at the edge for ten minutes, so the site is asked no more often than that
+  const bk = new Request("https://perch.cache/art/bh1/" + id), hit = await caches.default.match(bk).catch(() => null);
+  let f = hit ? await hit.json() : null;
+  if (!f) try {
+    const r = await getText(src.url, "application/atom+xml, application/rss+xml, application/xml, text/xml, text/html;q=0.8"); f = parseFeed(r.text);
+    let b = f ? null : beehiivAt(r.text, r.url);
+    if (b && !b.links.length) { const a = await getText(b.origin + "/archive", "text/html").catch(e => { if (e.status === 429) throw e; return null; }); b = (a && beehiivAt(a.text, a.url)) || b; }   // a front page that lists none: its archive does
+    if (b) { f = {lang: b.lang, items: b.links.map(l => ({guid: l, link: l, stub: 1}))}; ctx.waitUntil(caches.default.put(bk, new Response(JSON.stringify(f), {headers: {"content-type": "application/json", "cache-control": "public, max-age=600"}})).catch(() => {})); }
+  } catch (e) { if (!old.length) throw e; }
+  const fresh = [], lost = []; let work = 0, redone = false;
   for (const it of f ? f.items : []) {
     if (!it.guid || work >= FEED_STEP) continue;
     const p = "f" + await hex(id + "\n" + it.guid, 11), was = have.get(p);
+    if (it.stub) {   // a beehiiv post: only its address is known until its page is read, which is done once
+      if (was !== undefined) continue;
+      work++; have.set(p, null);
+      let full = null, never = false;
+      try { full = await beehiivRead(it.link); never = !full; } catch (e) { if (e.status === 429) break; never = e.status === 404; }   // a busy site is left alone until the next listing
+      if (never) { lost.push({p, x: 1, t: Math.floor(Date.now() / 1000)}); continue; }   // a page that is not a post is not asked for again
+      if (!full) continue;
+      Object.assign(it, full, {guid: it.guid, link: it.link});
+      const {r, facts} = feedItem(src, f, it);
+      await store(env, home + ":artb:" + id + ":" + p, JSON.stringify({v: VERSION, text: r.text, pics: r.pics}));
+      fresh.push({p, ...facts, c: FEEDV});
+      continue;
+    }
     if (was) {
       // one made by an older conversion is made again while the feed still carries it; v counts the times its bytes
       // changed, so a device that has it knows to fetch it again (c, kept here only, is the conversion that last saw it)
@@ -309,10 +369,10 @@ async function feedPosts(env, home, src, id, ctx) {
     fresh.push({p, ...facts, c: FEEDV});
   }
   let all = old.filter(o => !o.x);
-  if (fresh.length || redone) {
+  if (fresh.length || redone || lost.length) {
     all = fresh.concat(all).sort((a, b) => b.date - a.date);
     const gone = all.slice(FEED_KEEP); all = all.slice(0, FEED_KEEP);
-    await store(env, key, JSON.stringify(all.concat(old.filter(o => o.x))));
+    await store(env, key, JSON.stringify(all.concat(old.filter(o => o.x).concat(lost).sort((a, b) => b.t - a.t).slice(0, FEED_GONE))));
     if (gone.length) ctx.waitUntil(Promise.all(gone.flatMap(g => [env.PERCH.delete(home + ":artb:" + id + ":" + g.p), env.PERCH.delete(home + ":artk:" + id + ":" + g.p)])).catch(() => {}));
   }
   return json({items: all.slice(0, POSTS).map(({c, ...o}) => o)});
@@ -484,6 +544,13 @@ async function pack(auth, env, bkey, key, src, p, ctx) {   // bkey: the post's t
 // One key each, <home>:read:<p>, the facts in its metadata; its text <home>:readb:<p> and pack <home>:readk:<p>.
 const MAX_READING = 200;
 const pubOrigin = pub => { const u = pub && (pub.custom_domain || pub.subdomain) && publicUrl("https://" + (pub.custom_domain || pub.subdomain + ".substack.com")); return u ? u.origin : ""; };
+// a beehiiv post's link: the post converted, under the name it has in its publication when that is followed by its front page; null when the page is not one
+async function beehiivSaved(u) {
+  let it; try { it = await beehiivRead(u.origin + u.pathname); } catch (e) { if (e.status === 429) throw e; return null; }
+  if (!it) return null;
+  const src = {kind: "feed", url: it.pub.origin + "/", title: line(it.pub.title, 120) || new URL(it.pub.origin).hostname}, p = "f" + await hex(await idOf(src.url) + "\n" + it.guid, 11), {r, facts} = feedItem(src, {lang: it.lang}, it);
+  return {p, kept: {b: {v: VERSION, text: r.text, pics: r.pics}, facts}, src, url: it.link, logo: it.pub.logo};
+}
 // The one post a link names, or null when the link is not a post's: {p, src (its publication, standing in for a source), post, logo}
 async function postAt(u) {
   const main = /^(?:www\.)?substack\.com$/.test(u.hostname), one = main && /^\/(?:@[A-Za-z0-9_-]{1,60}|home\/post|inbox\/post)\/p-(\d{1,12})(?:\/|$)/.exec(u.pathname);
@@ -494,9 +561,10 @@ async function postAt(u) {
   } else {
     const share = u.hostname === "open.substack.com" && /^\/pub\/([a-z0-9-]{1,60})\/p\/([A-Za-z0-9_-]{1,200})(?:\/|$)/.exec(u.pathname), own = !main && u.hostname !== "open.substack.com" && /^\/p\/([A-Za-z0-9_-]{1,200})(?:\/|$)/.exec(u.pathname);
     if (!share && !own) return null;
+    if (own && /\.beehiiv\.com$/.test(u.hostname)) return beehiivSaved(u);
     origin = share ? "https://" + share[1].toLowerCase() + ".substack.com" : u.origin;
-    let j; try { j = await getJson(origin + "/api/v1/posts/" + (share ? share[2] : own[1])); } catch (e) { if (e.status === 429) throw e; if (share || /\.substack\.com$/.test(u.hostname)) throw fail(404, "that post was not found on Substack"); return null; }   // a /p/ page somewhere else may not be Substack's: what follows the link decides
-    if (!j || !j.id || !j.title) return null;
+    let j; try { j = await getJson(origin + "/api/v1/posts/" + (share ? share[2] : own[1])); } catch (e) { if (e.status === 429) throw e; if (share || /\.substack\.com$/.test(u.hostname)) throw fail(404, "that post was not found on Substack"); return beehiivSaved(u); }   // a /p/ page somewhere else may not be Substack's: what follows the link decides
+    if (!j || !j.id || !j.title) return beehiivSaved(u);
     n = String(j.id);
   }
   const whole = {}, post = await substackPost({kind: "substack", url: origin}, n, whole).catch(async e => {   // the publication may answer at another address than the link's
@@ -516,8 +584,8 @@ async function savePost(env, home, at) {   // the text first, then the entry tha
   if ((await keysOf(env, prefix)).filter(k => k.metadata && !k.metadata.del).length >= MAX_READING) throw fail(409, "the reading list is full");
   const post = at.post, k = at.kept, {r, b} = post ? substackMade(at.src, post) : {r: {words: k.facts.words | 0, pics: k.b.pics || []}, b: k.b}, sub = post ? subOf(post.subtitle, post.title) : k.facts.sub || "";
   await store(env, home + ":readb:" + at.p, JSON.stringify({...b, lg: at.logo || ""}));
-  const meta = {url: post && publicUrl(post.canonical_url) && String(post.canonical_url).length <= 300 ? String(post.canonical_url) : at.src.url, title: line(post ? post.title : k.facts.title, 160), by: line(post ? names(post) : k.facts.by, 80), pub: at.src.title, purl: at.src.url, date: post ? Math.floor(Date.parse(post.post_date) / 1000) || 0 : k.facts.date | 0, added: now,
-    words: r.words, pics: r.pics.length, gate: post && post.audience !== "everyone" ? 1 : 0, ...(sub ? {sub} : {}), c: VERSION, t: Math.max(now, cur ? cur.t + 1 : 0)};
+  const meta = {url: post && publicUrl(post.canonical_url) && String(post.canonical_url).length <= 300 ? String(post.canonical_url) : !post && at.url && at.url.length <= 300 ? at.url : at.src.url, title: line(post ? post.title : k.facts.title, 160), by: line(post ? names(post) : k.facts.by, 80), pub: at.src.title, purl: at.src.url, date: post ? Math.floor(Date.parse(post.post_date) / 1000) || 0 : k.facts.date | 0, added: now,
+    words: r.words, pics: r.pics.length, gate: (post ? post.audience !== "everyone" : k.facts.gate) ? 1 : 0, ...(sub ? {sub} : {}), c: VERSION, t: Math.max(now, cur ? cur.t + 1 : 0)};
   if (at.logo && at.logo.length <= 300 && metaFits({...meta, logo: at.logo})) meta.logo = at.logo;   // its publication's picture, for a browser's list; the device's comes from the stored text's "lg"
   if (!metaFits(meta)) delete meta.logo;
   if (!metaFits(meta)) delete meta.sub;
@@ -575,10 +643,10 @@ async function linkAt(raw) {
   // a page inside a site is an article, not the site: following the whole site for it would not be what was asked
   const inside = u && u.pathname.replace(/\/+$/, "") && !/^(?:www\.|open\.)?substack\.com$/.test(u.hostname);
   if (inside && source.kind === "substack" && !/^\/feed\/?$/.test(u.pathname)) throw fail(/^\/p\//.test(u.pathname) ? 404 : 422, /^\/p\//.test(u.pathname) ? "that post could not be read just now; try again" : "that page is not a post; its publication can be followed from its front page");
-  if (inside && source.kind === "feed" && source.url !== u.href) throw fail(422, "only Substack posts can be saved for now; that page's site can be followed from its front page");
+  if (inside && source.kind === "feed" && source.url !== u.href) throw fail(422, "only Substack and beehiiv posts can be saved for now; that page's site can be followed from its front page");
   return {is: "source", source};
 }
-const postFacts = at => ({id: at.p, url: publicUrl(at.post.canonical_url) ? at.post.canonical_url : at.src.url, title: line(at.post.title, 160), by: line(names(at.post), 80), pub: at.src.title, date: Math.floor(Date.parse(at.post.post_date) / 1000) || 0, gate: at.post.audience === "everyone" ? 0 : 1});
+const postFacts = at => at.kept ? {id: at.p, url: at.url, title: at.kept.facts.title, by: at.kept.facts.by, pub: at.src.title, date: at.kept.facts.date, gate: at.kept.facts.gate ? 1 : 0} : ({id: at.p, url: publicUrl(at.post.canonical_url) ? at.post.canonical_url : at.src.url, title: line(at.post.title, 160), by: line(names(at.post), 80), pub: at.src.title, date: Math.floor(Date.parse(at.post.post_date) / 1000) || 0, gate: at.post.audience === "everyone" ? 0 : 1});
 
 export async function articles(req, env, home, url, ctx) {
   const p = url.pathname;
