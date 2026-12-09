@@ -241,6 +241,19 @@ Text and pictures come as `application/octet-stream` with a `Content-Length`. **
 
 Requests to other sites carry the `User-Agent` `PerchSync/1`.
 
+### MCP: an assistant saving articles
+
+`POST /mcp` speaks the Model Context Protocol (Streamable HTTP, protocol versions `2025-06-18`, `2025-03-26` and `2024-11-05`), so an assistant can put the articles it finds on the reading list. Each request is one JSON-RPC message or an array of them; the answer is plain JSON, never a stream, and no session is kept. A notification is answered `202` with no body; `GET` gets `405`. The home key comes as everywhere else: `Authorization: Bearer <key>`, or `https://<worker>/mcp?k=<key>` for a client that can only be given an address. It is the whole home key, not a key for the reading list alone, so whoever has the client's settings has the home.
+
+Two tools:
+
+- `save_to_reading_list {url}`: saves one post, exactly as `POST /v1/articles/add` would save it (Substack, beehiiv, or a post still in its site's feed), but never follows anything: a publication's or a site's address is refused with its name. A post whose feed carries only its title is refused too. Saving one already there says so. A refusal is a tool result with `isError: true` and the reason, not a protocol error.
+- `list_reading_list {}`: the posts on the list, newest added first, one line each with its publication and address.
+
+Both are the shelf owner's, as the Articles routes are.
+
+A request to another site gives up after 20 seconds (`504`, "that site did not answer in time"), on every Articles route.
+
 ### Devices
 
 | Request | Body | Answer |

@@ -18,11 +18,13 @@
 //   PUT /v1/dev/<id>        a device's report of itself; GET /v1/dev lists them, for the portal
 //   PUT /v1/dev/<id>/name   {name}: rename a device; its next report's answer carries {rename} until it reports that name
 //   /v1/manga...            manga, in manga.js;  /v1/articles...  publications and their posts, in articles.js
+//   /mcp                    the Model Context Protocol, for an assistant that saves articles to the reading list, in mcp.js
 // The portal page itself is served from this Worker as static assets (see wrangler.toml), so it needs no device.
 // <book> is the book's file name on the devices. ch = chapter index, rel/len = bytes into the chapter and its length
 // (devices scale by len, so differently converted copies still land on the same paragraph), t = epoch seconds.
 import { manga } from "./manga.js";
 import { articles } from "./articles.js";
+import { mcp } from "./mcp.js";
 const CORS = {"access-control-allow-origin": "*", "access-control-allow-methods": "GET, PUT, POST, DELETE, OPTIONS", "access-control-allow-headers": "authorization, content-type"};
 const json = (body, status = 200) => new Response(JSON.stringify(body), {status, headers: {"content-type": "application/json", "cache-control": "no-store", ...CORS}});
 async function homeOf(key) {
@@ -189,8 +191,8 @@ async function rename(req, env, home, id) {
 
 export default {
   async fetch(req, env, ctx) {
-    if (req.method === "OPTIONS") return new Response(null, {status: 204, headers: CORS});
     const url = new URL(req.url);
+    if (req.method === "OPTIONS") return url.pathname === "/mcp" ? mcp(req) : new Response(null, {status: 204, headers: CORS});
     if (url.pathname === "/v1/hello") return json({perch: "cloud", shelf: true});   // how the portal page knows it is served from here, not from a device
     const key = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "") || url.searchParams.get("k") || "";
     if (key.length < 24 || key.length > 128) return json({error: "home key required"}, 401);
@@ -205,6 +207,7 @@ export default {
     }
     const sd = /^\/v1\/shelf\/([^/]{1,64}\.txt)\/dir$/.exec(url.pathname);
     if (sd) return SHELF_NAME.test(sd[1]) ? shelfDir(req, env, home, sd[1]) : json({error: "bad name"}, 400);
+    if (url.pathname === "/mcp") return mcp(req, env, home, ctx);   // an assistant saving articles (mcp.js)
     if (url.pathname.startsWith("/v1/manga")) return manga(req, env, home, url, ctx);
     if (url.pathname.startsWith("/v1/articles") || url.pathname === "/v1/reading" || url.pathname.startsWith("/v1/reading/")) return articles(req, env, home, url, ctx);
     const sm = /^\/v1\/shelf(?:\/([^/]{1,64}))?$/.exec(url.pathname);

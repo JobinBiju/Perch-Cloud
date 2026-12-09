@@ -66,7 +66,7 @@ function publicUrl(v) {
 }
 const idOf = url => hex(url, 10);
 async function get(url, accept, max) {
-  let r; try { r = await fetch(url, {headers: {"user-agent": UA, accept}, redirect: "follow"}); } catch (e) { throw fail(502, "that address did not answer"); }
+  let r; try { r = await fetch(url, {headers: {"user-agent": UA, accept}, redirect: "follow", signal: AbortSignal.timeout(20000)}); } catch (e) { throw e && e.name === "TimeoutError" ? fail(504, "that site did not answer in time") : fail(502, "that address did not answer"); }   // a site that holds a request open would hold the answer forever
   if (r.status === 429) throw fail(429, "that site is busy", r.headers.get("retry-after") || "60");
   if (!r.ok) throw Object.assign(fail(r.status === 404 ? 404 : 502, "that address answered " + r.status), {code: r.status});
   if (+r.headers.get("content-length") > max) throw fail(502, "that answer is too large");
@@ -699,6 +699,19 @@ async function linkAt(raw) {
 }
 const postFacts = at => at.kept ? {id: at.p, url: at.url, title: at.kept.facts.title, by: at.kept.facts.by, pub: at.src.title, date: at.kept.facts.date, gate: at.kept.facts.gate ? 1 : 0} : ({id: at.p, url: publicUrl(at.post.canonical_url) ? at.post.canonical_url : at.src.url, title: line(at.post.title, 160), by: line(names(at.post), 80), pub: at.src.title, date: Math.floor(Date.parse(at.post.post_date) / 1000) || 0, gate: at.post.audience === "everyone" ? 0 : 1});
 
+// For the MCP endpoint (mcp.js), where an assistant saves what it finds: a link is saved to the reading list only when it
+// is one post. Anything else (a publication, a site's front page) is named and left alone, never followed, so an
+// assistant cannot fill the 64 sources by accident. The shelf owner's alone, as the routes below are.
+export async function saveLink(env, home, raw) {
+  try {
+    const owner = await env.PERCH.get("shelf:owner"); if (owner && owner !== home) throw fail(403, "articles belong to the home that owns this shelf");
+    const l = await linkAt(raw);
+    if (l.is !== "post") return {is: "source", ...l.source};
+    const had = (await env.PERCH.getWithMetadata(home + ":read:" + l.at.p)).metadata;
+    if (!had && l.at.kept && !l.at.kept.facts.words && !l.at.kept.facts.pics) throw fail(422, "its site's feed carries only the post's title, not its text");   // an empty post is no use to the reader
+    return {is: "post", already: !!(had && !had.del), ...readShown(await savePost(env, home, l.at))};
+  } catch (e) { return {error: e.message || "failed", status: e.status || 502}; }
+}
 export async function articles(req, env, home, url, ctx) {
   const p = url.pathname;
   try {
