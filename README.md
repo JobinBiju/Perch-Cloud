@@ -9,6 +9,7 @@ There are no accounts. Every device of one owner holds the same long random **ho
 ```
 bunx wrangler login
 bunx wrangler kv namespace create PERCH    # put the id it prints into wrangler.toml
+openssl rand -hex 32 | bunx wrangler secret put OAUTH_SECRET    # for connecting assistants (see MCP below)
 bunx wrangler deploy
 ```
 
@@ -243,7 +244,32 @@ Requests to other sites carry the `User-Agent` `PerchSync/1`.
 
 ### MCP: an assistant saving articles
 
-`POST /mcp` speaks the Model Context Protocol (Streamable HTTP, protocol versions `2025-06-18`, `2025-03-26` and `2024-11-05`), so an assistant can put the articles it finds on the reading list. Each request is one JSON-RPC message or an array of them; the answer is plain JSON, never a stream, and no session is kept. A notification is answered `202` with no body; `GET` gets `405`. The home key comes as everywhere else: `Authorization: Bearer <key>`, or `https://<worker>/mcp?k=<key>` for a client that can only be given an address. It is the whole home key, not a key for the reading list alone, so whoever has the client's settings has the home.
+`POST /mcp` speaks the Model Context Protocol (Streamable HTTP, protocol versions `2025-06-18`, `2025-03-26` and `2024-11-05`), so an assistant can put the articles it finds on the reading list. Each request is one JSON-RPC message or an array of them; the answer is plain JSON, never a stream, and no session is kept. A notification is answered `202` with no body; `GET` gets `405`. A client gets in one of two ways:
+
+- **OAuth** (what Claude uses): the client is given only `https://<worker>/mcp`. Asked without a token, `/mcp` answers `401` with `WWW-Authenticate: Bearer resource_metadata="https://<worker>/.well-known/oauth-protected-resource/mcp"`, and the client follows that to sign in (below). Its token opens `/mcp` and nothing else, and never carries the home key.
+- **The home key**, as everywhere else: `Authorization: Bearer <key>`, or `https://<worker>/mcp?k=<key>` for a client that can only be given an address. That is the whole home key, not a key for the reading list alone, so whoever has the client's settings has the home. Prefer OAuth.
+
+**Connecting Claude.** In Claude, add a custom connector (Settings, Connectors, Add custom connector) with the address `https://<worker>/mcp` and nothing else. Claude opens a Perch page asking whether to connect it to the reading list; in a browser where the Portal is signed in to cloud sync, the key it keeps is used, else paste the home key there. Allow, and Claude has the two tools below. A key that is not the shelf owner's is refused there, since only the owner's home has articles.
+
+**OAuth, in detail** (OAuth 2.1 with PKCE, as the MCP authorization spec asks; `src/oauth.js`):
+
+| Request | What it does |
+|---|---|
+| `GET /.well-known/oauth-protected-resource` (also `/mcp` after it) | `{resource: "https://<worker>/mcp", authorization_servers: ["https://<worker>"], ...}` (RFC 9728) |
+| `GET /.well-known/oauth-authorization-server` | the endpoints below, `code` only, PKCE `S256` only, public clients only (RFC 8414) |
+| `POST /oauth/register` | dynamic client registration (RFC 7591): `{redirect_uris, client_name}` gives `201 {client_id, ...}`. A redirect address must be `https` on `claude.ai`, `claude.com` or `anthropic.com` (or a subdomain), or `http` on `localhost`/`127.0.0.1` |
+| `GET /oauth/authorize` | the page that asks the person; it checks the client, the redirect address (one the client registered), `response_type=code`, an `S256` challenge and `resource` (absent, or this service). Its answer goes back to the client's address with `code`, `state` and `iss`, or `error=access_denied` |
+| `POST /oauth/token` | `grant_type=authorization_code` (with `code`, `redirect_uri`, `client_id`, `code_verifier`) or `refresh_token`; gives `{access_token, token_type: "Bearer", expires_in: 86400, refresh_token, scope: "reading"}`. A code lasts 5 minutes, an access token a day, a refresh token 90 days |
+
+Nothing of it is stored: a client id, a code and a token are each their facts sealed with AES-GCM under the Worker secret `OAUTH_SECRET` (what kind it is, when it expires, the home's hash; never the key). So registering costs no storage write, and a code made at one Cloudflare location is good at another at once. The costs: a single client cannot be disconnected alone (setting a new `OAUTH_SECRET` disconnects every one), and a code can be redeemed more than once within its 5 minutes. Without `OAUTH_SECRET` (32 characters or more) the `/oauth/` routes answer `503` and no token is accepted. A token sent to any route but `/mcp` gets `401`.
+
+Set the secret once, before the first deploy that carries OAuth (any long random string; it is never needed again):
+
+```bash
+openssl rand -hex 32 | npx wrangler secret put OAUTH_SECRET
+```
+
+For `wrangler dev`, put `OAUTH_SECRET=<a random string>` in `.dev.vars` (ignored by git).
 
 Two tools:
 
