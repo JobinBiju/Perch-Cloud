@@ -68,7 +68,7 @@ const idOf = url => hex(url, 10);
 async function get(url, accept, max) {
   let r; try { r = await fetch(url, {headers: {"user-agent": UA, accept}, redirect: "follow"}); } catch (e) { throw fail(502, "that address did not answer"); }
   if (r.status === 429) throw fail(429, "that site is busy", r.headers.get("retry-after") || "60");
-  if (!r.ok) throw fail(r.status === 404 ? 404 : 502, "that address answered " + r.status);
+  if (!r.ok) throw Object.assign(fail(r.status === 404 ? 404 : 502, "that address answered " + r.status), {code: r.status});
   if (+r.headers.get("content-length") > max) throw fail(502, "that answer is too large");
   const b = await r.arrayBuffer(); if (b.byteLength > max) throw fail(502, "that answer is too large");
   return {bytes: b, type: r.headers.get("content-type") || "", url: r.url || url};
@@ -90,7 +90,7 @@ const linkOf = x => { const a = /<link\b[^>]*\brel\s*=\s*["']alternate["'][^>]*\
 function parseFeed(xml) {
   if (!/<(rss|feed|rdf:RDF)\b/i.test(xml.slice(0, 2000))) return null;
   const first = xml.search(/<(item|entry)\b/i), top = first < 0 ? xml : xml.slice(0, first);
-  const feed = {title: field(top, "title"), about: field(top, "description") || field(top, "subtitle"), link: linkOf(top), substack: /<generator>\s*Substack\s*<\/generator>/i.test(top),
+  const feed = {title: field(top, "title"), about: field(top, "description") || field(top, "subtitle"), link: linkOf(top), substack: /<generator>\s*Substack\s*<\/generator>/i.test(top), medium: /<generator>\s*Medium\s*<\/generator>/i.test(top),
     by: field(top, "copyright") || field(/<author\b[\s\S]*?<\/author>/i.exec(top)?.[0] || "", "name"), logo: field(/<image\b[\s\S]*?<\/image>/i.exec(top)?.[0] || "", "url").trim() || field(top, "icon").trim() || field(top, "logo").trim(),
     lang: (field(top, "language") || /xml:lang\s*=\s*["']([^"']+)/i.exec(top)?.[1] || "en").trim().toLowerCase(), items: []};
   for (const m of xml.matchAll(/<(item|entry)\b[\s\S]*?<\/\1>/gi)) {
@@ -153,10 +153,24 @@ async function profileAt(handle) {
   for (const pub of pubs) { const u = publicUrl("https://" + (pub.custom_domain || pub.subdomain + ".substack.com")), s = u && await substackAt(u.origin); if (s) return s; }
   throw fail(404, "that writer has no publication");
 }
+// Medium answers 403 to a service like this one for its pages, but not for its feeds, so a page's address is turned into
+// its feed's: medium.com/@name (or a post under it) and medium.com/<publication> to medium.com/feed/..., a writer's or
+// publication's own subdomain to its /feed. A Medium site on a domain of its own is reached by the fallback below.
+// DEV (dev.to) is mapped the same way, since its post pages do not name their writer's feed.
+const MEDIUM_NOT = /^(?:m|p|tag|tags|topic|topics|search|me|plans|membership|about|creators|policy|jobs-at-medium|feed|signin|new-story|_)$/i;
+function siteFeed(u) {
+  const h = u.hostname.toLowerCase(), first = u.pathname.split("/").filter(Boolean)[0] || "";
+  if (/^(?:www\.)?medium\.com$/.test(h)) return first && !MEDIUM_NOT.test(first) ? publicUrl("https://medium.com/feed/" + first) : null;
+  if (/^(?:www\.)?dev\.to$/.test(h)) return /^[A-Za-z0-9_]{1,60}$/.test(first) && !/^(?:feed|t|top|latest|search|settings|enter|about|faq|api|tags|listings|videos|podcasts)$/i.test(first) ? publicUrl("https://dev.to/feed/" + first) : null;   // DEV's post pages name no feed; its writer's feed is dev.to/feed/<name>
+  if (/^[a-z0-9-]+\.medium\.com$/.test(h) && !/^(?:www|help|policy|link|cdn-images-\d+|miro)\./.test(h) && first !== "feed") return publicUrl("https://" + h + "/feed");
+  return null;
+}
+const FEEDS = "application/atom+xml, application/rss+xml, application/xml, text/xml";
 async function probe(raw) {
   const name = /^@([A-Za-z0-9_-]{1,60})$/.exec(String(raw || "").trim());
   if (name) return profileAt(name[1]);
-  const u = publicUrl(raw); if (!u) throw fail(400, "that is not a web address");
+  let u = publicUrl(raw); if (!u) throw fail(400, "that is not a web address");
+  u = siteFeed(u) || u;
   // a link to one post on substack.com itself stands for the publication the post is in, which need not be its writer's own
   const main = /^(?:www\.)?substack\.com$/.test(u.hostname), one = main && /^\/(?:@[A-Za-z0-9_-]{1,60}|home\/post|inbox\/post)\/p-(\d{1,12})(?:\/|$)/.exec(u.pathname);
   if (one) {
@@ -170,18 +184,32 @@ async function probe(raw) {
   const prof = main && /^\/@([A-Za-z0-9_-]{1,60})(?:\/.*)?$/.exec(u.pathname);
   if (prof) return profileAt(prof[1]);
   if (u.pathname === "/" || /\.substack\.com$/.test(u.hostname) && !/feed|rss|atom|xml/i.test(u.pathname)) { const s = await substackAt(u.origin); if (s) return s; }
-  let r = await getText(u.href, "application/atom+xml, application/rss+xml, application/xml, text/xml, text/html;q=0.8"), f = parseFeed(r.text), at = u.href;
-  if (!f) {   // a page: the feed it names
-    const m = /<link\b[^>]*\btype\s*=\s*["']application\/(?:rss|atom)\+xml["'][^>]*>/i.exec(r.text), href = m && /\bhref\s*=\s*["']([^"']+)["']/i.exec(m[0]);
-    const next = href && publicUrl(new URL(unescape(href[1]), r.url).href);
+  let r, f, at = u.href;
+  try { r = await getText(u.href, FEEDS + ", text/html;q=0.8"); }
+  catch (e) {   // a site that refuses its pages to services (Medium on a domain of its own does) may still give its feed
+    if (e.code !== 403 && e.code !== 401) throw e;
+    const alt = publicUrl(u.origin + "/feed"); let fr = null; try { fr = alt && alt.href !== u.href ? await getText(alt.href, FEEDS) : null; } catch (e2) { if (e2.status === 429) throw e2; }
+    if (!fr || !parseFeed(fr.text)) throw e;
+    r = fr; at = alt.href;
+  }
+  f = parseFeed(r.text);
+  if (!f) {   // a page: the feed it names. What it names may be gone, so its others, and the links to feeds on the page itself, are tried too (three at most)
+    const tries = [], page = new URL(r.url);
+    for (const m of r.text.matchAll(/<link\b[^>]*\btype\s*=\s*["']application\/(?:rss|atom)\+xml["'][^>]*>/gi)) { const h = /\bhref\s*=\s*["']([^"']+)["']/i.exec(m[0]); if (h) tries.push({href: h[1]}); }
+    for (const m of r.text.matchAll(/<a\b[^>]*\bhref\s*=\s*["']([^"'#]{1,300})["']/gi)) if (/(?:^|\/)(?:rss|atom|feed)(?:\.xml)?\/?$|\.(?:rss|atom)$|(?:rss|atom|feed)\.xml$/i.test(m[1].replace(/\?.*$/, ""))) tries.push({href: m[1], own: 1});   // a link on the page counts only on the page's own site
+    const seen = new Set(); let next = null, err = null;
+    for (const t of tries) {
+      let n = null; try { n = publicUrl(new URL(unescape(t.href), r.url).href); } catch (e) {}
+      if (!n || seen.has(n.href) || t.own && n.hostname !== page.hostname) continue;
+      if (seen.add(n.href).size > 3) break;
+      try { const fr = await getText(n.href, FEEDS), ff = parseFeed(fr.text); if (ff) { f = ff; at = n.href; next = n; break; } } catch (e) { if (e.status === 429) throw e; err = err || e; }
+    }
     if (!next) {   // a beehiiv publication with no feed is followed by its front page
       const b = beehiivAt(r.text, r.url);
-      if (!b || !b.links.length && !/\.beehiiv\.com$/.test(new URL(b.origin).hostname)) throw fail(404, "no feed was found at that address");
+      if (!b || !b.links.length && !/\.beehiiv\.com$/.test(new URL(b.origin).hostname)) throw fail(404, err && err.status === 404 ? "the feed that page names is not there" : "no feed was found at that address");
       const url = b.origin + "/", front = new URL(r.url).pathname === "/";
       return {id: await idOf(url), kind: "feed", title: line(b.title, 120) || new URL(url).hostname, url, by: "", about: front ? line(metaOf(r.text, "description"), 200) : "", logo: iconOf(r.text.slice(0, 200000), r.url).slice(0, 600)};
     }
-    r = await getText(next.href, "application/atom+xml, application/rss+xml, application/xml, text/xml"); f = parseFeed(r.text); at = next.href;
-    if (!f) throw fail(404, "no feed was found at that address");
   }
   if (f.substack) { const o = publicUrl(f.link); const s = o && await substackAt(o.origin); if (s) return s; }
   return {id: await idOf(at), kind: "feed", title: line(f.title, 120) || new URL(at).hostname, url: at, by: line(f.by, 80), about: line(f.about, 200), logo: /^https?:/.test(f.logo) ? f.logo.slice(0, 600) : ""};
@@ -552,6 +580,21 @@ async function beehiivSaved(u) {
   const src = {kind: "feed", url: it.pub.origin + "/", title: line(it.pub.title, 120) || new URL(it.pub.origin).hostname}, p = "f" + await hex(await idOf(src.url) + "\n" + it.guid, 11), {r, facts} = feedItem(src, {lang: it.lang}, it);
   return {p, kept: {b: {v: VERSION, text: r.text, pics: r.pics}, facts}, src, url: it.link, logo: it.pub.logo};
 }
+// One post of any feed, found by its link in its site's feed (which carries only the newest). A Medium post is matched by
+// the id its addresses end in, since its writer's subdomain, its publication's domain and the feed's link all differ.
+// {at} for a post (p as the followed copy's, so both are one post), {front: true} when the page is the feed's own front
+// page, else {}.
+const MEDIUM_ID = x => /(?:-|\/p\/)([0-9a-f]{10,12})\/?$/.exec(x.replace(/[?#].*$/, ""))?.[1] || "";
+const sameAddress = (a, b) => { const n = x => { try { const v = new URL(x); for (const k of [...v.searchParams.keys()]) if (/^(?:utm_\w+|source|ref|sk)$/i.test(k)) v.searchParams.delete(k); v.searchParams.sort(); return v.hostname.replace(/^www\./, "").toLowerCase() + v.pathname.replace(/\/+$/, "") + v.search; } catch (e) { return ""; } }; const x = n(a); return !!x && x === n(b); };   // the same page: www, a closing slash and tracking parameters aside
+async function feedPostAt(u, source) {
+  let f; try { f = parseFeed((await getText(source.url, FEEDS)).text); } catch (e) { if (e.status === 429) throw e; return {}; }
+  if (!f) return {};
+  const mid = f.medium && MEDIUM_ID(u.pathname), it = f.items.find(i => i.guid && (sameAddress(i.link, u.href) || sameAddress(i.guid, u.href) || mid && (MEDIUM_ID(i.guid) === mid || MEDIUM_ID(i.link) === mid)));
+  if (!it) return {front: sameAddress(f.link, u.href)};
+  const src = {kind: "feed", url: source.url, title: source.title}, p = "f" + await hex(source.id + "\n" + it.guid, 11), {r, facts} = feedItem(src, f, it);
+  const link = publicUrl(f.medium ? it.link.replace(/\?source=rss[^#]*$/, "") : it.link);
+  return {at: {p, kept: {b: {v: VERSION, text: r.text, pics: r.pics}, facts}, src, url: link ? link.href : u.href, logo: /^https:\/\//.test(source.logo || "") ? source.logo : ""}};
+}
 // The one post a link names, or null when the link is not a post's: {p, src (its publication, standing in for a source), post, logo}
 async function postAt(u) {
   const main = /^(?:www\.)?substack\.com$/.test(u.hostname), one = main && /^\/(?:@[A-Za-z0-9_-]{1,60}|home\/post|inbox\/post)\/p-(\d{1,12})(?:\/|$)/.exec(u.pathname);
@@ -622,7 +665,7 @@ async function reading(req, env, home, url, ctx) {
       return json({stored: true, ...readShown(await savePost(env, home, {p: id, kept: {b: kb, facts}, src: stand, logo}))});
     }
     const u = publicUrl(b && b.url); if (!u) return json({error: "a web address is required"}, 400);
-    const at = await postAt(u); if (!at) return json({error: "that address is not one post's"}, 422);
+    const at = await postAt(u) || await linkAt(u.href).then(l => l.is === "post" ? l.at : null, e => { if (e.status === 429) throw e; return null; }); if (!at) return json({error: "that address is not one post's"}, 422);
     if (at.p !== id) return json({error: "that id is not this post's; POST its address to /v1/articles/add"}, 400);
     return json({stored: true, ...readShown(await savePost(env, home, at))});
   }
@@ -636,15 +679,22 @@ async function reading(req, env, home, url, ctx) {
 }
 // What a link is, for "add this link": {is: "post", post: {...}} for one post, {is: "source", source: {...}} for
 // something to follow (a publication, a writer's profile, a feed, a site's front page that names a feed).
+// what a page that is neither a post in its feed nor the feed's front page is taken for: a post (refused) when its path
+// is deeper than one part, is a number, ends in a Medium post's id, or names a page file; else a section to follow (/blog/, dev.to/name)
+const postLike = (u, source) => { const parts = u.pathname.split("/").filter(Boolean), feedPath = new URL(source.url).pathname; return parts.length > 1 && !feedPath.startsWith(u.pathname.replace(/\/*$/, "/")) || !!MEDIUM_ID(u.pathname) || /^\/\d+\/?$/.test(u.pathname) || /\.(?:html?|php)$/i.test(u.pathname) || /[?&]p=\d/.test(u.search); };
 async function linkAt(raw) {
   const name = /^@([A-Za-z0-9_-]{1,60})$/.test(String(raw || "").trim()), u = name ? null : publicUrl(raw);
   if (!name && !u) throw fail(400, "that is not a web address");
   const at = u && await postAt(u); if (at) return {is: "post", at};
-  const source = await probe(raw);
+  // a page inside a site that names no feed itself is looked for in its front page's
+  const source = await probe(raw).catch(e => { if (e.status !== 404 || !u || u.pathname === "/" || /^the feed/.test(e.message)) throw e; return probe(u.origin + "/").catch(() => { throw e; }); });
   // a page inside a site is an article, not the site: following the whole site for it would not be what was asked
   const inside = u && u.pathname.replace(/\/+$/, "") && !/^(?:www\.|open\.)?substack\.com$/.test(u.hostname);
   if (inside && source.kind === "substack" && !/^\/feed\/?$/.test(u.pathname)) throw fail(/^\/p\//.test(u.pathname) ? 404 : 422, /^\/p\//.test(u.pathname) ? "that post could not be read just now; try again" : "that page is not a post; its publication can be followed from its front page");
-  if (inside && source.kind === "feed" && source.url !== u.href) throw fail(422, "only Substack and beehiiv posts can be saved for now; that page's site can be followed from its front page");
+  if (inside && source.kind === "feed" && !sameAddress(source.url, u.href)) {   // a post of a site with a feed, or the site's front page under a path (/blog/)
+    const {at, front} = await feedPostAt(u, source); if (at) return {is: "post", at};
+    if (!front && postLike(u, source)) throw fail(422, "that post is not in its site's feed, which carries only the newest; the site can be followed from its front page");
+  }
   return {is: "source", source};
 }
 const postFacts = at => at.kept ? {id: at.p, url: at.url, title: at.kept.facts.title, by: at.kept.facts.by, pub: at.src.title, date: at.kept.facts.date, gate: at.kept.facts.gate ? 1 : 0} : ({id: at.p, url: publicUrl(at.post.canonical_url) ? at.post.canonical_url : at.src.url, title: line(at.post.title, 160), by: line(names(at.post), 80), pub: at.src.title, date: Math.floor(Date.parse(at.post.post_date) / 1000) || 0, gate: at.post.audience === "everyone" ? 0 : 1});
