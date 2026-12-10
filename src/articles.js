@@ -769,7 +769,8 @@ export async function articles(req, env, home, url, ctx) {
     const src = await sourceOf(env, home, m[1]); if (!src) return json({error: "not a source you follow"}, 404);
     if (m[2] && !m[3]) return await removePost(env, home, src, m[1], m[2], ctx);
     if (p.endsWith("/logo")) return await face(env, await logoOf(env, home, m[1], src), ctx, "this source has no picture");
-    if (!m[2]) return src.kind === "substack" ? await substackPosts(src, m[1], ctx) : await feedPosts(env, home, src, m[1], ctx);
+    // a source whose site no longer has it (a publication deleted or moved) says so, apart from one that failed just now
+    if (!m[2]) return await (src.kind === "substack" ? substackPosts(src, m[1], ctx) : feedPosts(env, home, src, m[1], ctx)).catch(e => { if (e.status === 404) throw fail(404, src.kind === "substack" ? "this publication is no longer on Substack" : "its feed is no longer at that address"); throw e; });
     const bkey = home + ":artb:" + m[1] + ":" + m[2];
     if (m[3] === "avatar") return await avatar(env, bkey, src, m[2], ctx);
     if (m[3] === "pics") return await pack(req.headers.get("authorization") || "Bearer " + (url.searchParams.get("k") || ""), env, bkey, home + ":artk:" + m[1] + ":" + m[2], src, m[2], ctx);   // each picture's own request carries the key this one came with

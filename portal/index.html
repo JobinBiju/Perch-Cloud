@@ -770,7 +770,7 @@ function mangaView() {
 }
 
 // ---- articles, from the sync service: Substack publications and feeds followed, their newest posts, and how far each was read
-const A = {src: null, q: "", res: null, busy: false, posts: {}, pos: {}, err: "", at: 0, recent: (() => { try { const r = JSON.parse(sessionStorage.getItem("arecent") || "{}"); for (const k in r) if (!(Date.now() - r[k].at < 90000)) delete r[k]; return r; } catch (e) { return {}; } })(), open: null, gone: {}, rl: null, saved: {},   // recent: as with manga; gone: posts just removed from a feed or the reading list, which a list read in the next minute may still name; saved: posts just added, until the list names them
+const A = {src: null, q: "", res: null, busy: false, posts: {}, perr: {}, pos: {}, err: "", at: 0, recent: (() => { try { const r = JSON.parse(sessionStorage.getItem("arecent") || "{}"); for (const k in r) if (!(Date.now() - r[k].at < 90000)) delete r[k]; return r; } catch (e) { return {}; } })(), open: null, gone: {}, rl: null, saved: {},   // recent: as with manga; gone: posts just removed from a feed or the reading list, which a list read in the next minute may still name; saved: posts just added, until the list names them
   tab: store.atab === "follow" ? "follow" : store.atab === "read" ? "read" : "", rsort: store.arsort || "new", fsort: store.afsort || "recent", lv: "", link: null};   // tab: the one last shown ("" until there is a list to choose by); link: what the last pasted link did
 const keepRecent = () => { try { sessionStorage.setItem("arecent", JSON.stringify(A.recent)); } catch (e) {} };   // a reload within the minute still knows what this page just followed or unfollowed
 async function loadArticles(force) {
@@ -792,7 +792,7 @@ async function loadArticles(force) {
     } catch (e) { A.rl = A.rl || []; }
     if (!A.tab) A.tab = A.rl.length ? "read" : "follow";
     render();
-    for (const f of A.src) { try { A.posts[f.id] = (await mj("/v1/articles/" + f.id + "/posts")).items.filter(p => !(Date.now() - A.gone[p.p] < 90000)); } catch (e) { A.posts[f.id] = A.posts[f.id] || []; } if (location.hash === "#/articles" || (location.hash.startsWith("#/notes") && N.edit === null)) render(); }
+    for (const f of A.src) { try { A.posts[f.id] = (await mj("/v1/articles/" + f.id + "/posts")).items.filter(p => !(Date.now() - A.gone[p.p] < 90000)); delete A.perr[f.id]; } catch (e) { A.posts[f.id] = A.posts[f.id] || []; A.perr[f.id] = e.message || "could not be checked"; } if (location.hash === "#/articles" || (location.hash.startsWith("#/notes") && N.edit === null)) render(); }
   } catch (e) { A.err = e.status === 403 ? "Articles belong to the home that owns this shelf." : "Could not reach the sync service"; render(); }
 }
 let aqT = 0;
@@ -883,7 +883,7 @@ function articlesView() {
       const posts = A.posts[f.id], last = posts && posts[0], open = A.open === f.id;
       const read = (posts || []).map(p => ({p, x: place(p.p)})).filter(r => r.x), fin = read.filter(r => done(r.x)).length, lastRead = read.sort((a, b) => b.x.t - a.x.t)[0];
       const one = !posts ? "…" : !read.length ? "Not started" : [read.length - fin ? (read.length - fin) + " started" : "", fin ? fin + " finished" : ""].filter(Boolean).join(" · ");
-      const rows = !open ? "" : !posts ? `<div class="row2 lrow apr arow"><span></span><div class="au">Loading…</div></div>` : !posts.length ? `<div class="row2 lrow apr arow"><span></span><div class="au">No posts could be read from this source.</div></div>` : posts.map(p => {
+      const rows = !open ? "" : !posts ? `<div class="row2 lrow apr arow"><span></span><div class="au">Loading…</div></div>` : !posts.length ? `<div class="row2 lrow apr arow"><span></span><div class="au">${A.perr[f.id] ? "Couldn\u2019t check: " + esc(A.perr[f.id]) : "No posts could be read from this source."}</div></div>` : posts.map(p => {
         const x = place(p.p), sub = [p.by, readMins(p.words), p.gate ? "Preview only" : ""].filter(Boolean).join(" · ");
         return `<div class="row2 lrow apr arow"><span class="lk">${p.gate ? ic("lock", 14) : ""}</span><div style="min-width:0"><div class="ti ell">${esc(p.title)}</div><div class="au ell">${esc(sub)}</div></div>
           <div class="two hs">${x ? (done(x) ? "Finished" : x.pct + "% read") + `<span>${esc(ago(x.t))} on ${esc(devName(x.dev))}</span>` : ""}</div><div class="two end dim" style="text-align:right">${esc(day(p.date))}</div>
@@ -891,7 +891,7 @@ function articlesView() {
       }).join("");
       return `<div class="row2 frow afr"><button class="star${f.fav ? " on" : ""}" data-act="astar" data-id="${esc(f.id)}" data-fav="${f.fav ? 0 : 1}" aria-pressed="${!!f.fav}" aria-label="Favourite" title="${f.fav ? "A favourite" : "Make a favourite"}">${ic("star", 18)}</button>
         <button class="atitle" data-act="aopen" data-id="${esc(f.id)}" aria-expanded="${open}">${ic("right", 14)}${logo(f.logo, f.title)}<div style="min-width:0;flex:1"><div class="ti ell">${esc(f.title)}</div><div class="au ell">${f.kind === "substack" ? "Substack" : "Feed"} · ${esc(hostOf(f.url))}</div></div></button>
-        <div class="two hs">${!posts ? "…" : last ? `<div class="ell">${esc(last.title)}</div><span>${esc(ago(last.date))}</span>` : "No posts"}</div><div class="two hs">${one}<span>${lastRead ? "Last read " + esc(ago(lastRead.x.t)) : ""}</span></div>
+        <div class="two hs">${!posts ? "…" : last ? `<div class="ell">${esc(last.title)}</div><span>${A.perr[f.id] ? "Couldn\u2019t check just now" : esc(ago(last.date))}</span>` : A.perr[f.id] ? `<div class="ell">Couldn\u2019t check</div><span class="ell">${esc(A.perr[f.id])}</span>` : "No posts"}</div><div class="two hs">${one}<span>${lastRead ? "Last read " + esc(ago(lastRead.x.t)) : ""}</span></div>
         <div class="end"><button class="btn" data-act="aunfollow" data-id="${esc(f.id)}" data-title="${esc(f.title)}">Unfollow</button></div></div>${rows}`;
     }).join("");
     body = (A.err ? `<div class="empty">${esc(A.err)}</div>` : !A.src ? `<div class="empty">Loading…</div>` : src.length ? `<div class="row2 frow afr hrow"><span></span><span>Publication</span><span class="hs">Latest</span><span class="hs">Reading</span><span></span></div>${frows}` : `<div class="empty">Nothing followed yet. Search Substack above, or paste a publication\u2019s or a feed\u2019s link.</div>`)
