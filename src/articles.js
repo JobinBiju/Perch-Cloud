@@ -637,19 +637,43 @@ async function savePost(env, home, at) {   // the text first, then the entry tha
   await store(env, prefix + at.p, "", {metadata: meta});
   return {id: at.p, ...meta};
 }
+// a post off the reading list: a tombstone devices see in GET /v1/reading and drop their copy for, then its text and pack
+async function unsave(env, home, id, cur) {   // the tombstone's time
+  const t = Math.max(Math.floor(Date.now() / 1000), cur.t + 1);
+  await store(env, home + ":read:" + id, "", {metadata: {del: 1, t}, expirationTtl: TOMB_DAYS * 86400});
+  await Promise.all([env.PERCH.delete(home + ":readb:" + id), env.PERCH.delete(home + ":readk:" + id)]).catch(() => {});
+  return t;
+}
+// A saved post read to its end on a device (its position at 99% or more, as the portal counts it finished) more than
+// READ_KEEP days ago leaves the reading list. Only a finish after it was saved counts, so a post read once, removed and
+// saved again stays. Done by GET /v1/reading, which a device's or the portal's refetch asks: no scheduled run, one more
+// KV list (the positions) per refetch, and a write per post removed. The ids removed, with their tombstones' times.
+const READ_KEEP = 3;
+async function dropRead(env, home, keys) {
+  const prefix = home + ":read:", live = keys.filter(k => k.metadata && !k.metadata.del); if (!live.length) return new Map();
+  const pos = new Map((await keysOf(env, home + ":pos:art-")).filter(k => k.metadata).map(k => [k.name.slice(home.length + 9).replace(/\.txt$/, ""), k.metadata]));
+  const before = Math.floor(Date.now() / 1000) - READ_KEEP * 86400, gone = new Map();
+  for (const k of live) {
+    const id = k.name.slice(prefix.length), m = k.metadata, at = pos.get(id);
+    if (!at || !(at.pct >= 99) || !(at.t <= before) || !(at.t >= (m.added | 0))) continue;
+    gone.set(id, await unsave(env, home, id, m));
+  }
+  return gone;
+}
 async function reading(req, env, home, url, ctx) {
   const p = url.pathname, prefix = home + ":read:";
   if (p === "/v1/reading") {
     if (req.method !== "GET") return json({error: "method"}, 405);
-    const logos = url.searchParams.get("logos") === "1";
-    return json({items: (await keysOf(env, prefix)).filter(k => k.metadata).map(k => readShown({id: k.name.slice(prefix.length), ...k.metadata}, logos)).sort((a, b) => a.id < b.id ? -1 : 1)});
+    const logos = url.searchParams.get("logos") === "1", keys = await keysOf(env, prefix);
+    const gone = await dropRead(env, home, keys).catch(() => new Map());   // what was finished days ago goes, and this answer already says so
+    return json({items: keys.filter(k => k.metadata).map(k => { const id = k.name.slice(prefix.length); return readShown(gone.has(id) ? {id, del: 1, t: gone.get(id)} : {id, ...k.metadata}, logos); }).sort((a, b) => a.id < b.id ? -1 : 1)});
   }
   const m = /^\/v1\/reading\/(\d{1,12}|f[0-9a-f]{11})(?:\/(text|pics|avatar|logo))?$/.exec(p);
   if (!m) return json({error: "not found"}, 404);
   const id = m[1], cur = (await env.PERCH.getWithMetadata(prefix + id)).metadata, live = cur && !cur.del ? cur : null;
   if (!m[2]) {
     if (req.method === "DELETE") {
-      if (live) { await store(env, prefix + id, "", {metadata: {del: 1, t: Math.max(Math.floor(Date.now() / 1000), cur.t + 1)}, expirationTtl: TOMB_DAYS * 86400}); ctx.waitUntil(Promise.all([env.PERCH.delete(home + ":readb:" + id), env.PERCH.delete(home + ":readk:" + id)]).catch(() => {})); }
+      if (live) await unsave(env, home, id, cur);
       return json({removed: true});
     }
     if (req.method !== "PUT") return json({error: "method"}, 405);
