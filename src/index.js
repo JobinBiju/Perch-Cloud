@@ -15,6 +15,8 @@
 //   GET /v1/shelf           the books waiting for the devices: {items: [{f, size, t, title, author} | {f, del: 1, t}]}
 //   PUT /v1/shelf/<file>    the file's bytes (book.txt, or a sidecar book.cov / .cvl / .img); DELETE removes a book
 //   GET /v1/shelf/<file>    the bytes
+//   GET /v1/fonts/<file>    a font pack the Sticky downloads to set Malayalam books (manjari.v1.pfp ...): the bytes, with
+//                           their length; the files are in portal/fonts and never change under one name
 //   PUT /v1/dev/<id>        a device's report of itself; GET /v1/dev lists them, for the portal
 //   PUT /v1/dev/<id>/name   {name}: rename a device; its next report's answer carries {rename} until it reports that name
 //   /v1/manga...            manga, in manga.js;  /v1/articles...  publications and their posts, in articles.js
@@ -191,6 +193,20 @@ async function rename(req, env, home, id) {
   return json({stored: true, rename: name});
 }
 
+// GET /v1/fonts/<file>: a font pack from the Worker's own files. A new pack gets a new version in its name, so a name's
+// bytes never change and may be kept for good. The Sticky refuses a body of unknown length, so the whole file is read
+// and sent with its length rather than streamed through.
+const FONT_NAME = /^[a-z]+\.v[0-9]+\.pfp$/;
+async function font(req, env, url, file) {
+  if (req.method !== "GET") return json({error: "method"}, 405);
+  if (!FONT_NAME.test(file)) return json({error: "no such font"}, 404);
+  const res = await env.ASSETS.fetch(new URL("/fonts/" + file, url));
+  if (res.status !== 200) return json({error: "no such font"}, 404);
+  const body = await res.arrayBuffer();
+  return new Response(body, {headers: {"content-type": "application/octet-stream", "content-length": String(body.byteLength),
+    "cache-control": "private, max-age=31536000, immutable, no-transform", ...CORS}});
+}
+
 export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
@@ -214,6 +230,8 @@ export default {
       await Promise.all(names.map(async n => { const items = JSON.parse((await env.PERCH.get(n)) || "[]").filter(i => !i.del); if (items.length) out[n.slice(prefix.length)] = items; }));
       return json(out);
     }
+    const fm = /^\/v1\/fonts\/(.*)$/.exec(url.pathname);
+    if (fm) return font(req, env, url, fm[1]);
     const sd = /^\/v1\/shelf\/([^/]{1,64}\.txt)\/dir$/.exec(url.pathname);
     if (sd) return SHELF_NAME.test(sd[1]) ? shelfDir(req, env, home, sd[1]) : json({error: "bad name"}, 400);
     if (url.pathname.startsWith("/v1/manga")) return manga(req, env, home, url, ctx);

@@ -23,5 +23,9 @@ globs = ["**/*.txt"]
 fallthrough = true
 
 # The portal page, served from the Worker's address. `./sync-portal.sh` copies it from the Perch OS repository.
+# portal/fonts/ holds the Sticky's Malayalam font packs: the Worker serves them at /v1/fonts/<file> to a home key only,
+# so /fonts/* runs the Worker first (which answers 401 or 404 there) instead of serving the files to anyone.
 [assets]
 directory = "./portal"
+binding = "ASSETS"
+run_worker_first = ["/fonts/*"]

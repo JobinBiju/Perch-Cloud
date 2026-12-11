@@ -297,6 +297,18 @@ A request to another site gives up after 20 seconds (`504`, "that site did not a
 
 `<id>` is the device's own stable id (`[A-Za-z0-9_-]`, up to 32 characters). `fw` is the firmware's version (optional, up to 16 characters), `type` is `"lcd"` or `"epaper"`, `bat` a percentage (left out on mains), `free` bytes of book storage, `pct` is -1 for a book never opened. A device sends a report with each shelf check: when it wakes or joins the network, when its library is opened, and about every 15 minutes while it stays awake. The portal uses them to show devices it cannot reach, and shows one as online while its newest report is under 20 minutes old. Each report is one KV write, so a device that never sleeps makes about 96 a day, against the free plan's 1,000 writes a day for the whole service. Up to 16 devices and 400 books each.
 
+### Font packs
+
+The Sticky sets Malayalam books in one of four Malayalam typefaces, and downloads each one once, as a font pack, the first time it is needed.
+
+| Request | Body | Answer |
+|---|---|---|
+| `GET /v1/fonts/<file>` | | the pack's bytes, `application/octet-stream`, with a `Content-Length`; `404` for a name it does not have |
+
+`<file>` is one of `manjari.v1.pfp`, `anek.v1.pfp`, `arima.v1.pfp`, `notoserif.v1.pfp`. Only names matching `^[a-z]+\.v[0-9]+\.pfp$` are looked up. A pack never changes under its name (a new build gets `.v2.pfp`), so the answer carries `Cache-Control: private, max-age=31536000, immutable`. The body always has a known length, because the Sticky refuses one that does not.
+
+The packs are built by `make mlfonts` in Perch OS Ink (`build/fonts/*.pfp`; the format is described at the top of its `tools/mlfont.py`) and copied by hand into `portal/fonts/`, with their fonts' licences (SIL OFL 1.1, `portal/fonts/OFL-*.txt`). They are static assets, but `/fonts/*` runs the Worker first (`run_worker_first` in `wrangler.toml`), so they are served only through this route, to a home key.
+
 ### The portal page
 
 `GET /` and the page's files are static assets and need no key. `GET /v1/hello` answers `{"perch": "cloud", "shelf": true}` without a key; the page uses it to tell that it is served from the Worker rather than from a device.
