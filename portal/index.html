@@ -600,6 +600,21 @@ function fmenu(b) {
     ${b.dir ? `<button data-act="fmove" data-file="${esc(b.file)}" data-dir="" role="menuitem">${ic("x", 16, "#6b665e")}<span class="grow">No folder</span></button>` : ""}<hr>
     <button data-act="fnew" data-file="${esc(b.file)}" role="menuitem">${ic("plus", 16, "#6b665e")}<span class="grow">New folder\u2026</span></button></div>`;
 }
+// ---- a shelf book's title: the Worker rewrites the book's first line under the same name, so every Perch keeps its place
+async function retitle(file) {
+  const m = C.shelf[file]; if (!m) return;
+  const was = m.title || nice(file), v = prompt("Title", was); if (v === null) return;
+  const title = v.trim(); if (!title || title === was) return;
+  if (/[\u0000-\u001f\u007f]/.test(title) || new TextEncoder().encode(title).length > 200) { toast("A title is one line, up to 200 bytes"); return; }
+  try {
+    const it = await (await cw("/v1/shelf/" + encodeURIComponent(file), {method: "PATCH", headers: {"content-type": "application/json"}, body: JSON.stringify({title})})).json();
+    const now = {f: file, ...m, size: it.size, t: it.t, title: it.title, author: it.author};
+    C.recent[file] = {at: Date.now(), base: m.t, it: now}; C.shelf[file] = now;   // the list may lag a little behind the change
+    for (const b of S.self.books || []) if (b.file === file) { b.title = it.title; b.size = it.size; }
+    toast("Renamed. Each Perch takes the new title at its next sync and keeps your place");
+  } catch (e) { toast("Could not rename it: " + e.message); }
+  render();
+}
 async function moveTo(file, dir) {
   S.fmenu = null;
   try {
@@ -984,7 +999,7 @@ function bookView(file) {
   return header("lib") + `<main class="bookmain" style="padding-top:24px;gap:24px"><a class="back" href="#/">${ic("left", 18, "#6b665e")}Library</a>
     <div class="bookpage"><div class="left">${coverTile(b, "bigcover")}
         <div class="facts grow"><div><span class="cap">Size</span><b>${fmt(b.size)}</b></div><div><span class="cap">Chapters</span><b>${det ? det.nch : "–"}</b></div><div><span class="cap">Added</span><b>${added}</b></div><div><span class="cap">Format</span><b>Perch text</b></div></div></div>
-      <div style="display:flex;flex-direction:column;gap:28px;min-width:0"><div style="display:flex;flex-direction:column;gap:6px"><h1>${esc(b.title)}</h1><div class="dim" style="font-size:17px;line-height:24px">${esc(b.author)}</div></div>
+      <div style="display:flex;flex-direction:column;gap:28px;min-width:0"><div style="display:flex;flex-direction:column;gap:6px"><h1>${esc(b.title)}</h1><div class="dim" style="font-size:17px;line-height:24px">${esc(b.author)}</div>${C.on && C.shelf[file] ? `<div><button class="lnk" style="margin-left:-10px" data-act="retitle" data-file="${esc(file)}">${ic("pencil", 14, "#2b5d4c")}Edit title</button></div>` : ""}</div>
         <section class="sub" style="gap:12px"><div class="row" style="justify-content:space-between;align-items:baseline"><h2>${C.on ? "Where it is" : "On your devices"}</h2><span class="s13 dim">${b.on.length} ${b.on.length === 1 ? "copy" : "copies"}</span></div><div class="panel">${copies}</div></section>
         ${bookNotes(file)}
         <div class="row delrow" style="justify-content:space-between;gap:16px;padding-top:4px"><span class="s13 dim">${C.on ? "Deleting takes the book off the shelf. Each Perch removes its copy the next time it syncs." : "Deleting removes the book from every online device now" + (away.length ? ", and from " + esc(away.join(" and ")) + " the next time it comes online" : "") + "."}</span>
@@ -1329,6 +1344,7 @@ document.addEventListener("click", async e => {
   else if (act === "fopen") { const k = t.dataset.k; S.closed[k] = !S.closed[k]; render(); }
   else if (act === "fmenu") { S.fmenu = S.fmenu === t.dataset.file ? null : t.dataset.file; render(); }
   else if (act === "fmove") moveTo(t.dataset.file, t.dataset.dir);
+  else if (act === "retitle") retitle(t.dataset.file);
   else if (act === "fnew") {
     const name = (prompt("Name of the new folder") || "").trim(); if (!name) { S.fmenu = null; return render(); }
     if (name.length > 32 || /[\/\\]|^\.|\.\./.test(name)) { toast("A folder name is up to 32 characters, with no slashes"); return; }
