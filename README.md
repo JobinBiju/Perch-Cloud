@@ -312,7 +312,7 @@ The Sticky sets Malayalam books in one of four Malayalam typefaces, and download
 |---|---|---|
 | `GET /v1/fonts/<file>` | | the pack's bytes, `application/octet-stream`, with a `Content-Length`; `404` for a name it does not have |
 
-`<file>` is `manjari`, `anek`, `arima` or `notoserif`, as `.v1.pfp` or `.v2.pfp` (v2 draws the regular heavier, so small text has no holes; v1 stays for a Sticky not yet updated). Only names matching `^[a-z]+\.v[0-9]+\.pfp$` are looked up. A pack never changes under its name (a new build gets `.v2.pfp`), so the answer carries `Cache-Control: private, max-age=31536000, immutable`. The body always has a known length, because the Sticky refuses one that does not.
+`<file>` is `manjari`, `anek`, `arima` or `notoserif`, as `.v1.pfp`, `.v2.pfp` or `.v3.pfp` (v2 draws the regular heavier, so small text has no holes; v3 keeps wide conjuncts such as ജ്ഞ whole; older versions stay for a Sticky not yet updated). Only names matching `^[a-z]+\.v[0-9]+\.pfp$` are looked up. A pack never changes under its name (a new build gets `.v2.pfp`), so the answer carries `Cache-Control: private, max-age=31536000, immutable`. The body always has a known length, because the Sticky refuses one that does not.
 
 The packs are built by `make mlfonts` in Perch OS Ink (`build/fonts/*.pfp`; the format is described at the top of its `tools/mlfont.py`) and copied by hand into `portal/fonts/`, with their fonts' licences (SIL OFL 1.1, `portal/fonts/OFL-*.txt`). They are static assets, but `/fonts/*` runs the Worker first (`run_worker_first` in `wrangler.toml`), so they are served only through this route, to a home key.
 
