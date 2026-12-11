@@ -29,15 +29,16 @@
     let o = ""; for (const c of s) { const k = c.codePointAt(0); if (k < 128 && (k >= 32 || c === "\n")) o += c; } return o;
   }
   // Book text is UTF-8 limited to what the board's fonts have: ASCII, Latin-1 Supplement, Latin Extended-A and a few
-  // punctuation marks. Anything else is reduced to its base letters (NFKD) or dropped.
-  const MAP = {"\u00A0": " ", "\u2011": "-", "\u2010": "-", "\u2212": "-", "\u00AD": "", "\u200B": "", "\u200C": "", "\u200D": "", "\uFEFF": "", "\t": " "};
+  // punctuation marks, and Malayalam (U+0D00-0D7F, with the zero-width joiners its spelling uses), which the Sticky
+  // sets in a downloaded font. Anything else is reduced to its base letters (NFKD) or dropped.
+  const MAP = {"\u00A0": " ", "\u2011": "-", "\u2010": "-", "\u2212": "-", "\u00AD": "", "\u200B": "", "\uFEFF": "", "\t": " "};
   const KEEP = new Set("‘’“”‚„‹›–—…•′″€£");
   function clean(s) {
     let o = "";
     for (const c of s.normalize("NFC")) {
       const m = MAP[c]; if (m !== undefined) { o += m; continue; }
       const k = c.codePointAt(0);
-      if ((k >= 32 && k < 127) || (k >= 0xA1 && k < 0x180) || KEEP.has(c) || c === "\n" || k === 3 || k === 4) { o += c; continue; }
+      if ((k >= 32 && k < 127) || (k >= 0xA1 && k < 0x180) || (k >= 0xD00 && k < 0xD80) || k === 0x200C || k === 0x200D || KEEP.has(c) || c === "\n" || k === 3 || k === 4) { o += c; continue; }
       if (k < 32 || k < 0xA1) continue;
       for (const b of c.normalize("NFKD")) { const j = b.codePointAt(0); if (j >= 32 && j < 127) o += b; }
     }
@@ -258,7 +259,11 @@
     for (let p = 0, i = 6; p < CVL_W * CVL_H * 4; p += 4, i++) out[i] = (d[p] * 77 + d[p + 1] * 150 + d[p + 2] * 29) >> 8;
     return out;
   }
-  function slug(title) { const s = ascii(title).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40); return (s || "book") + ".txt"; }
+  function slug(title) {   // a title with no Latin letters (Malayalam) is named by its hash, so two such books are two files
+    const s = ascii(title).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40); if (s) return s + ".txt";
+    let h = 2166136261; for (const b of new TextEncoder().encode(title)) { h ^= b; h = Math.imul(h, 16777619) >>> 0; }
+    return "book-" + h.toString(16).padStart(8, "0") + ".txt";
+  }
   const api = {convertEpub, coverBytes, coverLarge, picturePack, slug, ascii, clean, title: s => clean(s).replace(/[\x03\x04]/g, ""), paragraphs, setHyphenationPatterns, hyphenate};
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.BookConvert = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);
