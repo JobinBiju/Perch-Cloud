@@ -107,6 +107,7 @@ The portal converts an EPUB in the browser and puts the result on the shelf; eac
 | `PUT /v1/shelf/<file>` | the file's bytes | `{"stored": true, "f": …, "size": …, "t": …}` |
 | `GET /v1/shelf/<file>` | | the bytes, or `404` |
 | `DELETE /v1/shelf/<file>` | | `{"removed": true}`. Deleting `book.txt` removes its sidecars too, and works for a book that only the devices hold |
+| `PATCH /v1/shelf/<book.txt>` | `{"title": "…"}`, `{"author": "…"}` or both | `{"stored": true, "f", "size", "t", "title", "author"}`: the book renamed in place (below) |
 
 `<file>` is `book.txt` or one of its sidecars `book.cov` (small cover), `book.cvl` (large grey cover, e-paper) and `book.img` (pictures, e-paper): `[A-Za-z0-9._-]`, at most 48 characters, up to 24 MB each and 600 MB for the shelf.
 
@@ -128,6 +129,12 @@ Rules for devices:
 - Every device takes every book. There is no per-device choice.
 
 Only one home may write to the shelf: the first to upload a file. Another home's key gets `403`, so a stranger who finds the address cannot fill your storage. To hand the shelf to a different key, delete the claim: `bunx wrangler kv key delete shelf:owner --binding PERCH --remote`.
+
+#### Renaming a book
+
+`PATCH /v1/shelf/<book.txt>` changes a book's title, its author or both, from the portal or the app. The `.txt` keeps its name; its first two lines (`"\x02Title\nAuthor\n"`) are written again and every other byte is left as it was, so the devices keep the reader's place, bookmarks and highlights (those are bytes into a chapter, and are kept by file name). A title is 1 to 200 bytes of UTF-8 and an author up to 120 (`""` for none), trimmed, on one line, with no control characters; any script is fine. Leave out the one that does not change.
+
+The `.txt` gets a new `t` and `size`, and `title` and `author` in `GET /v1/shelf` are the new ones, so each device fetches the book again as for any change. The pictures pack `book.img` places each picture at a byte offset in the whole `.txt`, so when the first lines change length its anchors move by the same amount and it is written again too, with its own new `t`; a device that fetched one must fetch the other. `404` for a book not on the shelf, `422` for a `.txt` that does not start with a title line, `403` for another home's key. Only the shelf's copy is changed: a book that only a device holds, never uploaded, cannot be renamed here.
 
 #### Folders
 

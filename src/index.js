@@ -15,6 +15,7 @@
 //   GET /v1/shelf           the books waiting for the devices: {items: [{f, size, t, title, author} | {f, del: 1, t}]}
 //   PUT /v1/shelf/<file>    the file's bytes (book.txt, or a sidecar book.cov / .cvl / .img); DELETE removes a book
 //   GET /v1/shelf/<file>    the bytes
+//   PATCH /v1/shelf/<book.txt>  {title, author}: rename a book in place (its first line), same file name, new t
 //   GET /v1/fonts/<file>    a font pack the Sticky downloads to set Malayalam books (manjari.v1.pfp ...): the bytes, with
 //                           their length; the files are in portal/fonts and never change under one name
 //   PUT /v1/dev/<id>        a device's report of itself; GET /v1/dev lists them, for the portal
@@ -29,7 +30,7 @@ import { manga } from "./manga.js";
 import { articles } from "./articles.js";
 import { mcp } from "./mcp.js";
 import { oauth, tokenHome, unauthorized, isToken } from "./oauth.js";
-const CORS = {"access-control-allow-origin": "*", "access-control-allow-methods": "GET, PUT, POST, DELETE, OPTIONS", "access-control-allow-headers": "authorization, content-type"};
+const CORS = {"access-control-allow-origin": "*", "access-control-allow-methods": "GET, PUT, POST, PATCH, DELETE, OPTIONS", "access-control-allow-headers": "authorization, content-type"};
 const json = (body, status = 200) => new Response(JSON.stringify(body), {status, headers: {"content-type": "application/json", "cache-control": "no-store", ...CORS}});
 async function homeOf(key) {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
@@ -119,6 +120,53 @@ async function shelf(req, env, home, file) {
   if (q.has("dir")) { dir = cleanDir(q.get("dir")); if (dir === null) return json({error: BAD_DIR}, 400); }
   if (dir) meta.dir = dir;
   if (!owner) await env.PERCH.put("shelf:owner", home);
+  await env.PERCH.put(name, body, {metadata: meta});
+  return json({stored: true, f: file, ...meta});
+}
+// ---- renaming: a book's title and author are its .txt's first two lines ("\x02Title\nAuthor\n"). A rename rewrites them
+// and leaves every other byte as it was, under the same name, so the devices keep their places and notes (those are
+// bytes into a chapter). The pictures pack (.img) anchors each picture at a byte offset in the whole .txt, so its
+// anchors move by the change in length, and it is written again too. Each file written gets a new t.
+const MAX_TITLE = 200, MAX_AUTHOR = 120;
+function cleanLine(v, max) {   // trimmed, one line, no control characters, at most max bytes of UTF-8; null when not so
+  if (typeof v !== "string") return null;
+  const s = v.trim();
+  if (!s || /[\u0000-\u001f\u007f\u2028\u2029]/.test(s) || new TextEncoder().encode(s).length > max) return null;
+  return s;
+}
+async function shelfTitle(req, env, home, file) {
+  const owner = await env.PERCH.get("shelf:owner");
+  if (owner && owner !== home) return json({error: "this shelf belongs to another home"}, 403);
+  let b; try { b = await req.json(); } catch (e) { return json({error: "bad json"}, 400); }
+  if (!b || (b.title === undefined && b.author === undefined)) return json({error: "send a title, an author or both"}, 400);
+  const title = b.title === undefined ? undefined : cleanLine(b.title, MAX_TITLE);
+  if (title === null) return json({error: "a title is 1 to " + MAX_TITLE + " bytes on one line"}, 400);
+  const author = b.author === undefined ? undefined : b.author === "" ? "" : cleanLine(b.author, MAX_AUTHOR);
+  if (author === null) return json({error: "an author is up to " + MAX_AUTHOR + " bytes on one line"}, 400);
+  const prefix = home + ":shelf:", name = prefix + file, imgName = name.replace(/\.txt$/, ".img");
+  const cur = await env.PERCH.getWithMetadata(name, "arrayBuffer");
+  if (!cur.value || !cur.metadata || cur.metadata.del) return json({error: "not on the shelf"}, 404);
+  const bytes = new Uint8Array(cur.value);
+  let end = -1, nl = 0;   // the end of the first two lines
+  if (bytes[0] === 2) for (let i = 1; i < bytes.length && i < 4096; i++) if (bytes[i] === 10 && ++nl === 2) { end = i + 1; break; }
+  if (end < 0) return json({error: "this book has no title line to change"}, 422);
+  const [oldTitle, oldAuthor] = new TextDecoder().decode(bytes.subarray(1, end - 1)).split("\n");
+  const t2 = title === undefined ? oldTitle : title, a2 = author === undefined ? oldAuthor : author;
+  const head = new TextEncoder().encode("\x02" + t2 + "\n" + a2 + "\n"), delta = head.length - end;
+  const body = new Uint8Array(head.length + bytes.length - end); body.set(head); body.set(bytes.subarray(end), head.length);
+  const now = Math.floor(Date.now() / 1000), meta = {...cur.metadata, size: body.length, t: Math.max(now, cur.metadata.t + 1), title: title !== undefined ? title : t2.slice(0, 120), author: author !== undefined ? author : a2.slice(0, 80)};   // within KV's 1,024 bytes of metadata, as an upload keeps them
+  if (delta) {   // move the pictures' anchors with the text
+    const img = await env.PERCH.getWithMetadata(imgName, "arrayBuffer");
+    if (img.value && img.metadata && !img.metadata.del && img.value.byteLength >= 8) {
+      const pk = new Uint8Array(img.value.slice(0)), v = new DataView(pk.buffer), n = v.getUint16(4, true);
+      if (pk[0] !== 0x50 || pk[1] !== 0x49 || 8 + n * 16 > pk.length) return json({error: "this book's pictures pack is not one this service knows"}, 422);
+      for (let i = 0; i < n; i++) v.setUint32(8 + i * 16, v.getUint32(8 + i * 16, true) + delta, true);
+      await env.PERCH.put(imgName, pk, {metadata: {...img.metadata, t: Math.max(now, img.metadata.t + 1)}});
+      try { await env.PERCH.put(name, body, {metadata: meta}); }
+      catch (e) { await env.PERCH.put(imgName, img.value, {metadata: {...img.metadata, t: Math.max(now, img.metadata.t + 1) + 1}}); throw e; }   // put the anchors back with the old text
+      return json({stored: true, f: file, ...meta});
+    }
+  }
   await env.PERCH.put(name, body, {metadata: meta});
   return json({stored: true, f: file, ...meta});
 }
@@ -232,6 +280,8 @@ export default {
     }
     const fm = /^\/v1\/fonts\/(.*)$/.exec(url.pathname);
     if (fm) return font(req, env, url, fm[1]);
+    const sr = /^\/v1\/shelf\/([^/]{1,64}\.txt)$/.exec(url.pathname);
+    if (sr && req.method === "PATCH") return SHELF_NAME.test(sr[1]) && !sr[1].includes("..") ? shelfTitle(req, env, home, sr[1]) : json({error: "bad name"}, 400);
     const sd = /^\/v1\/shelf\/([^/]{1,64}\.txt)\/dir$/.exec(url.pathname);
     if (sd) return SHELF_NAME.test(sd[1]) ? shelfDir(req, env, home, sd[1]) : json({error: "bad name"}, 400);
     if (url.pathname.startsWith("/v1/manga")) return manga(req, env, home, url, ctx);
